@@ -607,7 +607,7 @@ pub fn render(files: &[PathBuf]) -> Result<String, String> {
 
     let mut s = String::new();
     // Summary: one row per platform.
-    s.push_str("| Platform | Before (fresh shell per command) | After (nitrosh) | Speedup | Speedup without the pipe-stall case | Same output |\n|---|---:|---:|---:|---:|:---:|\n");
+    s.push_str("| | Before | After nitrosh | Faster | Same results |\n|---|---:|---:|:---:|:---:|\n");
     for r in &reports {
         let same = r.workloads.iter().filter(|w| w.identical).count();
         let (b2, a2) = r
@@ -615,19 +615,36 @@ pub fn render(files: &[PathBuf]) -> Result<String, String> {
             .iter()
             .filter(|w| w.id != "bgjob")
             .fold((0.0, 0.0), |(b, a), w| (b + w.before_ms, a + w.after_ms));
+        let _ = (b2, a2);
         s.push_str(&format!(
-            "| **{}** | {} | {} | **{}** | {} | {} {}/{} |\n",
+            "| **{}** | {} | {} | **{}** | {} {}/{} |\n",
             platform_name(r),
             fmt_ms(r.total_before_ms),
             fmt_ms(r.total_after_ms),
             fmt_x(r.speedup),
-            fmt_x(b2 / a2.max(0.001)),
             if same == r.workloads.len() { "✅" } else { "⚠️" },
             same,
             r.workloads.len()
         ));
     }
 
+    // Charts: total time before vs after per platform (seconds), and speedup per workload.
+    let names: Vec<String> = reports.iter().map(|r| format!("\"{}\"", platform_name(r))).collect();
+    let max_before = reports.iter().map(|r| r.total_before_ms / 1000.0).fold(0.0, f64::max);
+    s.push_str("\n```mermaid\n---\nconfig:\n  xyChart:\n    width: 700\n    height: 320\n  themeVariables:\n    xyChart:\n      plotColorPalette: \"#9ca3af, #22c55e\"\n---\nxychart-beta\n");
+    s.push_str("  title \"Same work, total seconds (grey = before, green = with nitrosh)\"\n");
+    s.push_str(&format!("  x-axis [{}]\n", names.join(", ")));
+    s.push_str(&format!("  y-axis \"seconds\" 0 --> {:.1}\n", (max_before * 1.15).max(0.5)));
+    s.push_str(&format!(
+        "  bar [{}]\n",
+        reports.iter().map(|r| format!("{:.2}", r.total_before_ms / 1000.0)).collect::<Vec<_>>().join(", ")
+    ));
+    s.push_str(&format!(
+        "  bar [{}]\n```\n",
+        reports.iter().map(|r| format!("{:.2}", r.total_after_ms / 1000.0)).collect::<Vec<_>>().join(", ")
+    ));
+
+    s.push_str("\n<details>\n<summary><b>Per-workload results and charts</b></summary>\n\n");
     // Per-workload matrix: speedup on each platform.
     let ids: Vec<(String, String)> =
         reports[0].workloads.iter().map(|w| (w.id.clone(), w.title.clone())).collect();
@@ -655,22 +672,6 @@ pub fn render(files: &[PathBuf]) -> Result<String, String> {
         }
         s.push('\n');
     }
-
-    // Charts: total time before vs after per platform (seconds), and speedup per workload.
-    let names: Vec<String> = reports.iter().map(|r| format!("\"{}\"", platform_name(r))).collect();
-    let max_before = reports.iter().map(|r| r.total_before_ms / 1000.0).fold(0.0, f64::max);
-    s.push_str("\n```mermaid\n---\nconfig:\n  xyChart:\n    width: 700\n    height: 320\n  themeVariables:\n    xyChart:\n      plotColorPalette: \"#9ca3af, #22c55e\"\n---\nxychart-beta\n");
-    s.push_str("  title \"Total wall time, seconds (grey = before, green = nitrosh)\"\n");
-    s.push_str(&format!("  x-axis [{}]\n", names.join(", ")));
-    s.push_str(&format!("  y-axis \"seconds\" 0 --> {:.1}\n", (max_before * 1.15).max(0.5)));
-    s.push_str(&format!(
-        "  bar [{}]\n",
-        reports.iter().map(|r| format!("{:.2}", r.total_before_ms / 1000.0)).collect::<Vec<_>>().join(", ")
-    ));
-    s.push_str(&format!(
-        "  bar [{}]\n```\n",
-        reports.iter().map(|r| format!("{:.2}", r.total_after_ms / 1000.0)).collect::<Vec<_>>().join(", ")
-    ));
 
     fn short(id: &str) -> &str {
         match id {
@@ -703,6 +704,7 @@ pub fn render(files: &[PathBuf]) -> Result<String, String> {
             render_single(r)
         ));
     }
+    s.push_str("\n</details>\n");
     Ok(s)
 }
 
