@@ -1,6 +1,6 @@
 # ⚡ nitrosh
 
-**Your AI coding agent's shell tool calls, 25–80× faster.** nitrosh is one small binary that runs as an MCP server for Claude Code, Claude Desktop, Cursor, Codex CLI, Windsurf, OpenCode and 15+ other agents, on macOS, Linux and Windows.
+**Faster shell tool calls for AI coding agents: up to 60× on macOS (measured results for each OS below), and no more multi-second hangs when a command leaves a background process running.** nitrosh is one small binary that runs as an MCP server for Claude Code, Claude Desktop, Cursor, Codex CLI, Windsurf, OpenCode and 15+ other agents, on macOS, Linux and Windows.
 
 Each time an agent runs a command, it normally starts a fresh shell and waits for it to exit. If a background process keeps the output pipe open, the agent can hang for tens of seconds. nitrosh stays running instead:
 
@@ -52,15 +52,131 @@ If a user asked you to install nitrosh from this repository:
 
 **Supported agents:** Antigravity, Claude Code, Claude Desktop, Cursor, Devin, Windsurf, Codex CLI, ZCode, DSH, Grok, Hermes, OpenCode, Muse, Oh-My-Pi, Pi, OpenClaw, MiniMax Code, Kimi Code, Copilot CLI, CodeBuddy, Qoder CLI, Strata, AtomCode. Any other MCP client works too: point it at `nitrosh mcp`. See [`docs/AGENT_SETUP.md`](docs/AGENT_SETUP.md).
 
-## Benchmarks (Apple Silicon Mac, release build)
+## Before / after
 
-| Workload | A fresh `zsh -c` per command | nitrosh | Speedup |
-| --- | ---: | ---: | ---: |
-| 50 small commands (`echo`, `pwd`, `test`, `date`, `$(( ))`, …) | 194 ms | 7.4 ms over 50 MCP calls · 2.5 ms in one `run_batch` | **26× · 77×** |
-| Command whose background child keeps the pipe open (`sleep 5 &`) | 5,014 ms | 171 ms | **29×** |
-| 6 repo-wide pattern searches | 193 ms (`grep -r`) | 7.8 ms (`run_batch` + built-in `rg`) | **25×** |
+Every result below comes from the same command, `nitrosh bench`. It uses the same workloads on every OS, in a generated test folder (800 source files and a 60,000-line log), and prints the same report format.
 
-These numbers compare against a bare `zsh -c`. Agent shell tools usually do more per call (Claude Code sources a shell snapshot first), so real savings tend to be larger. Run `nitrosh doctor` to measure your own machine.
+- **Before** is how agent shell tools run commands today: a fresh `sh -c "<command>"` for every command, with output captured.
+- **After** sends the **identical command text** to `nitrosh mcp` over real MCP JSON-RPC, the same way Claude Code or Cursor calls it.
+- **Same output ✅** means every command's output matched a real shell, so nitrosh is faster without changing the answers.
+
+<!-- BENCH:START -->
+| Platform | Before (fresh shell per command) | After (nitrosh) | Speedup | Speedup without the pipe-stall case | Same output |
+|---|---:|---:|---:|---:|:---:|
+| **macOS (Apple Silicon)** | 2.75 s | 207 ms | **13×** | 14× | ✅ 5/5 |
+| **Linux (arm64, Debian 12)** | 2.08 s | 217 ms | **9.6×** | 1.3× | ✅ 5/5 |
+
+| Workload | macOS (Apple Silicon) | Linux (arm64, Debian 12) |
+|---|---:|---:|
+| 50 micro-commands (one tool call each) | 160 ms → 7.1 ms (**23×**) | 17.7 ms → 9.3 ms (**1.9×**) |
+| 15 repo/log checks (one `run_batch`) | 282 ms → 20.5 ms (**14×**) | 31.1 ms → 28.9 ms (**1.1×**) |
+| 6 code searches over 800 files (one `run_batch`) | 209 ms → 3.3 ms (**63×**) | 24.6 ms → 2.6 ms (**9.3×**) |
+| Log analytics on 60k lines (awk + sort) | 85.2 ms → 22.9 ms (**3.7×**) | 7.8 ms → 21.3 ms (**0.4×**) |
+| Background job keeps the pipe open (`sleep & echo`) | 2.01 s → 153 ms (**13×**) | 2.00 s → 155 ms (**13×**) |
+
+```mermaid
+---
+config:
+  xyChart:
+    width: 700
+    height: 320
+  themeVariables:
+    xyChart:
+      plotColorPalette: "#9ca3af, #22c55e"
+---
+xychart-beta
+  title "Total wall time, seconds (grey = before, green = nitrosh)"
+  x-axis ["macOS (Apple Silicon)", "Linux (arm64, Debian 12)"]
+  y-axis "seconds" 0 --> 3.2
+  bar [2.75, 2.08]
+  bar [0.21, 0.22]
+```
+
+```mermaid
+---
+config:
+  xyChart:
+    width: 700
+    height: 260
+  themeVariables:
+    xyChart:
+      plotColorPalette: "#22c55e"
+---
+xychart-beta
+  title "macOS (Apple Silicon) — speedup per workload (×)"
+  x-axis ["micro x50", "15 checks", "6 searches", "log awk", "bg job"]
+  y-axis "times faster" 0 --> 73
+  bar [22.6, 13.7, 63.1, 3.7, 13.1]
+```
+
+```mermaid
+---
+config:
+  xyChart:
+    width: 700
+    height: 260
+  themeVariables:
+    xyChart:
+      plotColorPalette: "#22c55e"
+---
+xychart-beta
+  title "Linux (arm64, Debian 12) — speedup per workload (×)"
+  x-axis ["micro x50", "15 checks", "6 searches", "log awk", "bg job"]
+  y-axis "times faster" 0 --> 15
+  bar [1.9, 1.1, 9.3, 0.4, 12.9]
+```
+
+<details>
+<summary>macOS (Apple Silicon) details (8 CPUs, baseline <code>/bin/sh</code>)</summary>
+
+### macOS (Apple Silicon) — 13× faster overall
+
+Before: a fresh `sh -c` per command (`/bin/sh`), output captured — how agent shell tools run commands. After: the same command text sent to `nitrosh mcp` over JSON-RPC. Median of 5 runs · 8 CPUs · nitrosh 0.1.0.
+
+| Workload | Before | After | Speedup | Same output |
+|---|---:|---:|---:|:---:|
+| 50 micro-commands (one tool call each) | 160 ms | 7.1 ms | **23×** | ✅ |
+| 15 repo/log checks (one `run_batch`) | 282 ms | 20.5 ms | **14×** | ✅ |
+| 6 code searches over 800 files (one `run_batch`) | 209 ms | 3.3 ms | **63×** | ✅ |
+| Log analytics on 60k lines (awk + sort) | 85.2 ms | 22.9 ms | **3.7×** | ✅ |
+| Background job keeps the pipe open (`sleep & echo`) | 2.01 s | 153 ms | **13×** | ✅ |
+| **Total** | **2.75 s** | **207 ms** | **13×** | 5/5 |
+
+</details>
+
+<details>
+<summary>Linux (arm64, Debian 12) details (8 CPUs, baseline <code>/bin/sh</code>)</summary>
+
+### Linux (arm64, Debian 12) — 9.6× faster overall
+
+Before: a fresh `sh -c` per command (`/bin/sh`), output captured — how agent shell tools run commands. After: the same command text sent to `nitrosh mcp` over JSON-RPC. Median of 5 runs · 8 CPUs · nitrosh 0.1.0.
+
+| Workload | Before | After | Speedup | Same output |
+|---|---:|---:|---:|:---:|
+| 50 micro-commands (one tool call each) | 17.7 ms | 9.3 ms | **1.9×** | ✅ |
+| 15 repo/log checks (one `run_batch`) | 31.1 ms | 28.9 ms | **1.1×** | ✅ |
+| 6 code searches over 800 files (one `run_batch`) | 24.6 ms | 2.6 ms | **9.3×** | ✅ |
+| Log analytics on 60k lines (awk + sort) | 7.8 ms | 21.3 ms | **0.4×** | ✅ |
+| Background job keeps the pipe open (`sleep & echo`) | 2.00 s | 155 ms | **13×** | ✅ |
+| **Total** | **2.08 s** | **217 ms** | **9.6×** | 5/5 |
+
+</details>
+
+<!-- BENCH:END -->
+
+**Reading the numbers:**
+- **Where nitrosh helps most:** starting processes is slow on macOS and Windows, and many agents batch their calls with `run_batch`. A background job that keeps the pipe open costs 2 s or more with a normal shell on every OS.
+- **Where it helps less:** on Linux a bare `/bin/sh` starts in under half a millisecond, so simple commands gain less. nitrosh's built-in `awk` is also slower than Linux's native `mawk`.
+- **Why real savings are usually higher:** the "before" side is a bare `sh` with no profile. Real agent shells usually load more on every call; Claude Code sources a shell snapshot and Codex starts a login shell.
+
+Windows results come from the `E2E + Benchmarks` CI workflow. Run it with **update_readme** checked and it refreshes this section for macOS, Linux (x86_64 and arm64) and Windows together.
+
+**Run it yourself.** It gives the same report on any machine:
+
+```bash
+nitrosh bench                # Markdown report (add --json for machine-readable output)
+sh tests/e2e.sh              # full end-to-end test: install → agent configs → MCP → uninstall → bench
+```
 
 ## Commands
 

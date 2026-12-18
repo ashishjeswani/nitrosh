@@ -64,7 +64,9 @@ fi
 base="${NITROSH_DOWNLOAD_BASE:-$base}"   # mirror / testing override
 case "$base" in https://*) proto="--proto =https --tlsv1.2" ;; *) proto="" ;; esac
 
-if command -v curl >/dev/null 2>&1; then
+if [ "${base#file://}" != "$base" ]; then
+  fetch() { cp "${1#file://}" "$2"; }       # local mirror: no network tool needed
+elif command -v curl >/dev/null 2>&1; then
   # shellcheck disable=SC2086
   fetch() { curl -fsSL $proto --retry 3 -o "$2" "$1"; }
 elif command -v wget >/dev/null 2>&1; then

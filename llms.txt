@@ -1,6 +1,6 @@
 # nitrosh
 
-> Single-binary MCP server (tools: run, run_batch, session) that makes AI coding agents' shell tool calls 25-80x faster on macOS, Linux and Windows: zero-spawn POSIX built-ins, parallel/DAG batching, a 64 MB live-invalidated file cache, orphaned-pipe cleanup and compact web fetch. Never blocks the agent's built-in shell.
+> Single-binary MCP server (tools: run, run_batch, session) that speeds up AI coding agents' shell tool calls on macOS, Linux and Windows (up to 60x on macOS): zero-spawn POSIX built-ins, parallel/DAG batching, a 64 MB live-invalidated file cache, orphaned-pipe cleanup and compact web fetch. Never blocks the agent's built-in shell.
 
 ## Install (agents: run exactly one)
 

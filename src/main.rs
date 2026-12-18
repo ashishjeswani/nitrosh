@@ -2,6 +2,7 @@
 #![cfg_attr(all(test, not(windows)), allow(unused_imports, dead_code))]
 
 mod agents;
+mod bench;
 mod args;
 mod atomic_fs;
 mod builtins_code;
@@ -81,6 +82,27 @@ enum Commands {
     },
     /// Run 1-second latency profiler and filesystem/volume check
     Doctor,
+    /// Before/after benchmark: fresh `sh -c` per command vs nitrosh MCP, same workloads on every OS
+    Bench {
+        /// Runs per workload (median is reported)
+        #[arg(long, default_value_t = 3)]
+        runs: usize,
+        /// Print JSON instead of Markdown
+        #[arg(long)]
+        json: bool,
+        /// Baseline POSIX shell (default: /bin/sh; Git for Windows sh.exe on Windows)
+        #[arg(long)]
+        shell: Option<String>,
+        /// Also write bench-<os>-<arch>.json and .md into this directory
+        #[arg(long, value_name = "DIR")]
+        out_dir: Option<std::path::PathBuf>,
+        /// Platform label shown in reports (default: "<OS> (<arch>)")
+        #[arg(long)]
+        label: Option<String>,
+        /// Merge saved JSON reports into one Markdown section instead of benchmarking
+        #[arg(long, value_name = "JSON", num_args = 1..)]
+        render: Vec<std::path::PathBuf>,
+    },
     /// Auto-configure nitrosh for installed AI coding agents
     Install {
         /// Preview detected agents and target config paths without modifying files
@@ -1065,6 +1087,27 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             }
             if exit_code != 0 {
                 std::process::exit(exit_code);
+            }
+        }
+        Commands::Bench {
+            runs,
+            json,
+            shell,
+            out_dir,
+            label,
+            render,
+        } => {
+            let res = if render.is_empty() {
+                bench::run(&bench::BenchOptions { runs, json, shell, out_dir, label })
+            } else {
+                bench::render(&render)
+            };
+            match res {
+                Ok(out) => println!("{out}"),
+                Err(e) => {
+                    eprintln!("bench error: {e}");
+                    std::process::exit(1);
+                }
             }
         }
         Commands::Doctor => {

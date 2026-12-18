@@ -12,6 +12,7 @@ $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6
 $asset = "nitrosh-windows-$arch.exe"
 $version = if ($env:NITROSH_VERSION) { $env:NITROSH_VERSION } else { 'latest' }
 $base = if ($version -eq 'latest') { "https://github.com/$repo/releases/latest/download" } else { "https://github.com/$repo/releases/download/$version" }
+if ($env:NITROSH_DOWNLOAD_BASE) { $base = $env:NITROSH_DOWNLOAD_BASE }   # mirror / testing override
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nitrosh-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $tmp | Out-Null
@@ -20,8 +21,9 @@ try {
     Write-Host "nitrosh: downloading $asset ($version)"
     $exe = Join-Path $tmp $asset
     Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $exe
-    $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.txt").Content
-    if ($sums -is [byte[]]) { $sums = [Text.Encoding]::UTF8.GetString($sums) }
+    $sumsPath = Join-Path $tmp 'SHA256SUMS.txt'
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS.txt" -OutFile $sumsPath
+    $sums = [IO.File]::ReadAllText($sumsPath)
     $line = ($sums -split "`n") | Where-Object { $_ -match "\s\*?$([regex]::Escape($asset))\s*$" } | Select-Object -First 1
     if (-not $line) { throw "no checksum for $asset" }
     $expected = ($line -split '\s+')[0].ToLowerInvariant()

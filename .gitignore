@@ -20,3 +20,6 @@ nitrosh-out-*.txt
 Thumbs.db
 .vscode/
 .idea/
+
+# Local e2e / benchmark output
+/e2e-results

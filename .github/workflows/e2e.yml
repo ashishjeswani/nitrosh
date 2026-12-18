@@ -1,0 +1,89 @@
+name: E2E + Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      update_readme:
+        description: "Commit the merged before/after results into README.md"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: E2E ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14,         label: "macOS (arm64)" }
+          - { os: ubuntu-22.04,     label: "Linux (x86_64)" }
+          - { os: ubuntu-22.04-arm, label: "Linux (arm64)" }
+          - { os: windows-latest,   label: "Windows (x86_64)" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        shell: bash
+        run: cargo build --release --locked
+      - name: End-to-end install + MCP + before/after benchmark
+        shell: bash
+        env:
+          E2E_OUT: e2e-results
+          E2E_LABEL: ${{ matrix.label }}
+          E2E_RUNS: "5"
+        run: sh tests/e2e.sh | tee e2e.log
+      - name: Job summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## ${{ matrix.label }}"
+            echo '```'
+            grep -E "PASS|FAIL|^e2e " e2e.log || true
+            echo '```'
+            cat e2e-results/*.md 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ matrix.os }}
+          path: e2e-results/
+          if-no-files-found: warn
+
+  report:
+    name: Merge before/after report
+    needs: e2e
+    if: always()
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          path: results
+          pattern: bench-*
+          merge-multiple: true
+      - name: Render
+        run: |
+          cargo build --release --locked -q
+          ls results
+          ./target/release/nitrosh bench --render results/*.json > merged.md
+          cat merged.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Commit README results
+        if: github.event_name == 'workflow_dispatch' && inputs.update_readme
+        run: |
+          scripts/update-bench-readme.sh results/*.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git diff --cached --quiet || git commit -m "docs: update before/after benchmarks from CI"
+          git push
