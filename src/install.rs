@@ -1854,8 +1854,13 @@ fn validate_in_place_exe_name(path: &Path, flag: &str) -> Result<(), String> {
     if is_nitrosh_exe_name(path) {
         return Ok(());
     }
+    let kind = if cfg!(windows) {
+        "an .exe whose file name contains \"nitrosh\" (e.g. nitrosh.exe)"
+    } else {
+        "an executable whose file name contains \"nitrosh\" (e.g. nitrosh)"
+    };
     Err(format!(
-        "{flag} '{}' must be an executable whose file name contains \"nitrosh\" (e.g. nitrosh.exe / nitrosh): \
+        "{flag} '{}' must be {kind}: \
          PreToolUse hooks and `nitrosh uninstall` identify nitrosh entries by that name",
         path.display()
     ))

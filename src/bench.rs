@@ -42,8 +42,8 @@ fn workloads() -> Vec<Workload> {
     let micro_base = [
         "echo ok",
         "basename \"$(pwd)\"",
-        "basename /a/b/c.txt",
-        "dirname /a/b/c.txt",
+        "basename src/mod_1/file_1.rs",
+        "dirname src/mod_1/file_1.rs",
         "test -d src",
         "true",
         "printf '%s\\n' hello",
