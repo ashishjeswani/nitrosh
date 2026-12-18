@@ -164,17 +164,25 @@ Before: a fresh `sh -c` per command (`/bin/sh`), output captured — how agent s
 
 <!-- BENCH:END -->
 
-**Reading the numbers:**
-- **Where nitrosh helps most:** starting processes is slow on macOS and Windows, and many agents batch their calls with `run_batch`. A background job that keeps the pipe open costs 2 s or more with a normal shell on every OS.
-- **Where it helps less:** on Linux a bare `/bin/sh` starts in under half a millisecond, so simple commands gain less. nitrosh's built-in `awk` is also slower than Linux's native `mawk`.
-- **Why real savings are usually higher:** the "before" side is a bare `sh` with no profile. Real agent shells usually load more on every call; Claude Code sources a shell snapshot and Codex starts a login shell.
+**Why isn't every number 100×?** nitrosh removes the cost of starting a shell for every command. How much you save depends on what that start costs. Measured on an Apple Silicon Mac:
+
+| How the agent runs each command | Cost per command | nitrosh instead |
+|---|---:|---:|
+| bare `sh -c` (the baseline in the tables above, the cheapest possible) | 3.1 ms | ~0.1 ms |
+| Claude Code (`zsh` plus a saved shell snapshot) | 10 ms | ~0.1 ms |
+| login shell `zsh -l -c` (Codex CLI and similar) | 19 ms | ~0.1 ms |
+| interactive shell that loads `~/.zshrc` (nvm, conda, …) | 393 ms | ~0.1 ms |
+
+- **The totals are capped near 13×.** When a command leaves a background job holding the output pipe, nitrosh deliberately waits 150 ms for any last output before closing it, while a normal shell waits for the job to finish (2 s here). That row can't beat about 2 s ÷ 0.15 s ≈ 13×, and it dominates the total. The column without that case shows the rest.
+- **On Linux,** a bare `/bin/sh` starts in under half a millisecond, so simple commands gain little. Searches still gain because nitrosh keeps the file tree in memory. nitrosh's built-in `awk` is slower than Linux's native `mawk` (0.4× on the log workload).
+- **Measured against a realistic agent shell:** `nitrosh bench --login` uses your login shell as the baseline. On the same Mac that gives **140×** for 50 small commands and **90×** for code search.
 
 Windows results come from the `E2E + Benchmarks` CI workflow. Run it with **update_readme** checked and it refreshes this section for macOS, Linux (x86_64 and arm64) and Windows together.
 
 **Run it yourself.** It gives the same report on any machine:
 
 ```bash
-nitrosh bench                # Markdown report (add --json for machine-readable output)
+nitrosh bench                # Markdown report (--json for machine-readable, --login to compare against your login shell)
 sh tests/e2e.sh              # full end-to-end test: install → agent configs → MCP → uninstall → bench
 ```
 

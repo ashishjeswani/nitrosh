@@ -1881,7 +1881,9 @@ mod tests {
 
         // Same file spelled differently is still detected as in-place.
         fs::write(dir.join("t.txt"), "q\nq\n").unwrap();
-        let r_alias = crate::shell::run_command("uniq t.txt ./T.TXT", Some(&cwd_s), None)
+        // Case-folded aliases only name the same file on case-insensitive filesystems.
+        let alias_cmd = if cfg!(target_os = "linux") { "uniq t.txt ./t.txt" } else { "uniq t.txt ./T.TXT" };
+        let r_alias = crate::shell::run_command(alias_cmd, Some(&cwd_s), None)
             .await
             .unwrap();
         assert_eq!(r_alias.exit_code, 0, "{}", r_alias.stderr);
