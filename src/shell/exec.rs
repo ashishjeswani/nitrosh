@@ -1099,7 +1099,7 @@ pub(crate) fn lookup_env_ci<'a>(env: &'a HashMap<OsString, OsString>, key: &str)
         .map(|(_, v)| v)
 }
 
-/// `FASTSH_NO_BUILTIN` opt-out check. Always `false` under `--root`
+/// `NITROSH_NO_BUILTIN` opt-out check. Always `false` under `--root`
 /// (`has_root`): the opt-out would hand the command to an external binary
 /// that bypasses every built-in path fence.
 fn is_builtin_opted_out_env(
@@ -1111,8 +1111,8 @@ fn is_builtin_opted_out_env(
         return false;
     }
     let val_opt = match env {
-        Some(map) => lookup_env_ci(map, "FASTSH_NO_BUILTIN").map(|v| v.to_string_lossy().into_owned()),
-        None => std::env::var_os("FASTSH_NO_BUILTIN").map(|v| v.to_string_lossy().into_owned()),
+        Some(map) => lookup_env_ci(map, "NITROSH_NO_BUILTIN").map(|v| v.to_string_lossy().into_owned()),
+        None => std::env::var_os("NITROSH_NO_BUILTIN").map(|v| v.to_string_lossy().into_owned()),
     };
     val_opt.is_some_and(|v| parse_no_builtin_opt_out(&v, spec.name))
 }
@@ -1122,7 +1122,7 @@ fn is_builtin_opted_out_state(spec: &BuiltinSpec, state: &ShellState, has_root: 
         return false;
     }
     state
-        .get_var(OsStr::new("FASTSH_NO_BUILTIN"))
+        .get_var(OsStr::new("NITROSH_NO_BUILTIN"))
         .map(|v| v.to_string_lossy())
         .is_some_and(|v| parse_no_builtin_opt_out(&v, spec.name))
 }
@@ -1279,7 +1279,7 @@ impl ShellCommand for OptOutBuiltinCommand {
                 .is_some()
                 {
                     let fallback_msg = format!(
-                        "[fastsh: {reason} — falling back to external '{}']",
+                        "[nitrosh: {reason} — falling back to external '{}']",
                         self.spec.name
                     );
                     let mut fallback_stderr = context.stderr.clone();
@@ -1673,7 +1673,7 @@ fn execute_sub_raw<'a>(
         });
         let code =
             execute_with_pipes(list, state.with_child_signal(), stdin, stdout_w, stderr).await;
-        // Arithmetic expansion `$((...))` is lowered to `$(__fastsh_arith ...)`, so a
+        // Arithmetic expansion `$((...))` is lowered to `$(__nitrosh_arith ...)`, so a
         // succeeding arithmetic expansion must not clobber an earlier `$(...)` exit status.
         if !is_arith || code != 0 {
             let _ = LAST_SUB_STATUS.try_with(|s| s.set(Some(code)));
@@ -3136,7 +3136,7 @@ fn build_custom_commands(
 }
 
 #[cfg(test)]
-const TEST_BLOCK_LOCALSET_INTERNAL: &str = "__fastsh_block_localset";
+const TEST_BLOCK_LOCALSET_INTERNAL: &str = "__nitrosh_block_localset";
 
 #[cfg(test)]
 pub(super) type TestBlockGate = Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
@@ -3196,7 +3196,7 @@ const BG_ASYNC_GRACE_MS: u64 = 150;
 const BG_ABORT_GRACE_MS: u64 = 20;
 const WATCHDOG_GRACE_MS: u64 = 1000;
 const WATCHDOG_STDERR_MARKER: &str =
-    "[fastsh: watchdog fired — internal deadlock, worker thread leaked]\n";
+    "[nitrosh: watchdog fired — internal deadlock, worker thread leaked]\n";
 const WATCHDOG_HINT: &str =
     "command stalled an internal worker thread; please report an issue with the command";
 
@@ -3267,8 +3267,8 @@ impl ShellCommand for PwdCommand {
     }
 }
 
-const FG_DONE_INTERNAL: &str = "__fastsh_fg_done";
-const FG_EXIT_INTERNAL: &str = "__fastsh_fg_exit";
+const FG_DONE_INTERNAL: &str = "__nitrosh_fg_done";
+const FG_EXIT_INTERNAL: &str = "__nitrosh_fg_exit";
 const BG_SESSION_HINT: &str = "use session(action=\"start\") for persistent servers";
 
 struct FgAsyncTracker {
@@ -3755,6 +3755,10 @@ impl ShellCommand for WindowsUnsetCommand {
         };
         let mut changes = Vec::new();
         for name in parsed.into_positionals() {
+            if !cfg!(windows) {
+                changes.push(EnvChange::UnsetVar(OsString::from(&name)));
+                continue;
+            }
             let upper = name.to_ascii_uppercase();
             changes.push(EnvChange::UnsetVar(OsString::from(&upper)));
             if upper != name {
@@ -4444,7 +4448,7 @@ fn format_shell_parse_error(err: impl std::fmt::Display) -> String {
     let raw = err.to_string();
     if raw.contains("Unsupported reserved word") {
         format!(
-            "shell parse error: {raw}\nHint: fastsh uses a subset POSIX parser (no `if`/`for`/`while`/`until`/`case` or shell functions); fan out multi-target checks with `run_batch` (`cmds`) or fall back to the native shell."
+            "shell parse error: {raw}\nHint: nitrosh uses a subset POSIX parser (no `if`/`for`/`while`/`until`/`case` or shell functions); fan out multi-target checks with `run_batch` (`cmds`) or fall back to the native shell."
         )
     } else {
         format!("shell parse error: {raw}")
@@ -4668,8 +4672,8 @@ async fn try_direct_external(
             return Ok(None);
         }
     }
-    // Preserve live FASTSH_NO_BUILTIN propagation to nested child processes.
-    if std::env::var_os("FASTSH_NO_BUILTIN").is_some() {
+    // Preserve live NITROSH_NO_BUILTIN propagation to nested child processes.
+    if std::env::var_os("NITROSH_NO_BUILTIN").is_some() {
         return Ok(None);
     }
 
@@ -4830,7 +4834,7 @@ async fn try_direct_external(
 const JQ_UNSUPPORTED_PREFIX: &str = "jq: unsupported in built-in jq:";
 
 /// Runs the external binary a direct-path built-in deferred to and returns
-/// `(exit_code, stdout, stderr)` with the `[fastsh: ... falling back ...]`
+/// `(exit_code, stdout, stderr)` with the `[nitrosh: ... falling back ...]`
 /// notice prefixed to stderr. The blocking child is raced against the client
 /// cancel and the deadline (#24): an abort sets `abort_flag`, signals the
 /// abort event (created here when the built-in tier had none), and gives the
@@ -4958,7 +4962,7 @@ async fn run_direct_external_fallback(
             Ok((
                 ext.exit_code,
                 dec_out.text,
-                format!("[fastsh: {reason} — falling back to external '{lower}']\n{ext_err}"),
+                format!("[nitrosh: {reason} — falling back to external '{lower}']\n{ext_err}"),
             ))
         }
         Err(msg) => Ok((1, String::new(), format!("{msg}\n"))),
@@ -5044,7 +5048,7 @@ async fn try_direct_builtin(
     } else {
         HashMap::new()
     };
-    sync_live_env_var(&mut direct_env, "FASTSH_FALLBACK_ENCODING");
+    sync_live_env_var(&mut direct_env, "NITROSH_FALLBACK_ENCODING");
     // #112/#135: an invocation the built-in can only reject (unsupported flag,
     // or a jq construct outside the built-in grammar) goes straight to a safe
     // external binary when one is on PATH. Specs that receive the process env
@@ -5347,10 +5351,10 @@ pub(super) async fn run_command_with_root_env_and_files_cancel_opts(
     let abort_event = runner_win::create_manual_reset_event().ok().map(Arc::new);
 
     let mut env_vars = runner_win::cached_process_env();
-    if std::env::var_os("FASTSH_NO_BUILTIN").is_some() {
-        sync_live_env_var(&mut env_vars, "FASTSH_NO_BUILTIN");
+    if std::env::var_os("NITROSH_NO_BUILTIN").is_some() {
+        sync_live_env_var(&mut env_vars, "NITROSH_NO_BUILTIN");
     }
-    sync_live_env_var(&mut env_vars, "FASTSH_FALLBACK_ENCODING");
+    sync_live_env_var(&mut env_vars, "NITROSH_FALLBACK_ENCODING");
     if let Some(extra) = extra_env {
         for (k, v) in extra {
             let stale_key = env_vars
@@ -5426,7 +5430,7 @@ pub(super) async fn run_command_with_root_env_and_files_cancel_opts(
                     kill_signal.clone(),
                 );
 
-                let stdin = match File::open("NUL") {
+                let stdin = match File::open(super::fence::NULL_DEVICE) {
                     Ok(f) => ShellPipeReader::from_std(f),
                     Err(_) => {
                         let (r, w) = pipe();
@@ -5837,7 +5841,7 @@ where
 {
     let stdin = match stdin_opt {
         Some(r) => r,
-        None => match File::open("NUL") {
+        None => match File::open(super::fence::NULL_DEVICE) {
             Ok(f) => ShellPipeReader::from_std(f),
             Err(_) => {
                 let (r, w) = pipe();
@@ -6038,9 +6042,10 @@ mod tests {
         assert_eq!(code(&["a", "=", "b"], false), 1);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn glob_root_check_keeps_leading_separator_and_drive() {
-        let dir = std::env::temp_dir().join(format!("fastsh_glob_root_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_glob_root_{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let root = canonicalize_clean(&dir).unwrap();
         for escaping in ["/*", "\\*", "/f*", "C:/*", "C:\\*", "../*", "sub/../../*", "sub/..\\x*"] {
@@ -6060,7 +6065,7 @@ mod tests {
 
     #[test]
     fn glob_expansion_post_filters_matches_outside_root() {
-        let dir = std::env::temp_dir().join(format!("fastsh_glob_filter_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_glob_filter_{}", std::process::id()));
         std::fs::create_dir_all(dir.join("in")).unwrap();
         std::fs::write(dir.join("in").join("a.txt"), b"a").unwrap();
         std::fs::write(dir.join("b.txt"), b"b").unwrap();

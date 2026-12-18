@@ -1,0 +1,16 @@
+{
+  "name": "nitrosh",
+  "owner": { "name": "Ashish Jeswani", "url": "https://github.com/ashishjeswani" },
+  "metadata": {
+    "description": "nitrosh: an in-process shell + MCP server that makes AI agent tool calls 25-80x faster"
+  },
+  "plugins": [
+    {
+      "name": "nitrosh",
+      "source": "./plugin",
+      "description": "Fast MCP shell for Claude Code: zero-spawn built-ins (rg, fd, awk, jq, sed...), parallel run_batch, background sessions, compact web fetch. Never blocks the built-in Bash tool.",
+      "category": "development",
+      "homepage": "https://github.com/ashishjeswani/nitrosh"
+    }
+  ]
+}

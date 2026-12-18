@@ -17,12 +17,12 @@ use super::fence::{
 use super::fs_ops::{parse_slice_line_count, SliceCount};
 
 pub(super) type FetchPipeSpec = (Vec<String>, bool, Option<usize>);
-pub(super) const DYN_EXEC_INTERNAL: &str = "__fastsh_dyn_exec";
-pub(super) const ARITH_EXEC_INTERNAL: &str = "__fastsh_arith";
-pub(super) const PARAM_EXEC_INTERNAL: &str = "__fastsh_param";
-pub(super) const WORD_EXEC_INTERNAL: &str = "__fastsh_word_exec";
-pub(super) const WORD_SETVAR_INTERNAL: &str = "__fastsh_setvar";
-pub(super) const MULTI_REDIR_INTERNAL: &str = "__fastsh_multiredir";
+pub(super) const DYN_EXEC_INTERNAL: &str = "__nitrosh_dyn_exec";
+pub(super) const ARITH_EXEC_INTERNAL: &str = "__nitrosh_arith";
+pub(super) const PARAM_EXEC_INTERNAL: &str = "__nitrosh_param";
+pub(super) const WORD_EXEC_INTERNAL: &str = "__nitrosh_word_exec";
+pub(super) const WORD_SETVAR_INTERNAL: &str = "__nitrosh_setvar";
+pub(super) const MULTI_REDIR_INTERNAL: &str = "__nitrosh_multiredir";
 
 const HEAD_PIPE_FLAGS: &[FlagSpec] = &[
     FlagSpec::flag("quiet", Some('q'), Some("quiet")).with_aliases(&["silent"]),
@@ -60,12 +60,15 @@ enum PathRewritePolicy {
 }
 
 impl PathRewritePolicy {
+    // MSYS (`/c/...`, `/dev/null` -> `NUL`) and Win32 (`C:\`, UNC) path rewrites only make
+    // sense on Windows; on macOS/Linux those spellings are already native paths. Escape
+    // handling and the rest of the preprocessor still apply on every platform.
     fn suppress_msys(self) -> bool {
-        !matches!(self, Self::Normal)
+        !cfg!(windows) || !matches!(self, Self::Normal)
     }
 
     fn suppress_win(self) -> bool {
-        matches!(self, Self::SuppressAll)
+        !cfg!(windows) || matches!(self, Self::SuppressAll)
     }
 }
 
@@ -1410,7 +1413,7 @@ pub(super) fn unescape_backtick_body(raw: &str, in_dq: bool) -> String {
 // rejects commands with >= 2 redirects. For simple commands carrying 2..=8
 // redirects, we parse each file target into a real `parser::Word`, store the
 // left-to-right spec list in `RewriteTable` (`RewriteEntry::MultiRedir`), and
-// emit `<prefix>__fastsh_multiredir <idx> <cmd...>` so redirect targets are
+// emit `<prefix>__nitrosh_multiredir <idx> <cmd...>` so redirect targets are
 // never flattened into shell argv (zero command/arg injection, full shell state
 // preservation for `cd`/`export`/`exit`/`${x:=v}`, shared `--root` AST walk).
 // Subshell groups `(...) >a 2>b` are already subshells and wrap cleanly as
@@ -4450,7 +4453,7 @@ fn collect_sequence_inner(
                         .to_string(),
                 );
             }
-            if ev.name.bytes().any(|b| b.is_ascii_lowercase()) {
+            if cfg!(windows) && ev.name.bytes().any(|b| b.is_ascii_lowercase()) {
                 let upper = ev.name.to_ascii_uppercase();
                 if upper == "PWD"
                     || std::env::var_os(&ev.name).is_some()
@@ -4829,7 +4832,12 @@ fn collect_word_subcommands(
 /// `deno_task_shell` uppercases variable names on read (`get_var`) and `export`,
 /// whereas `Sequence::ShellVar` stores them verbatim. Uppercasing assignment names
 /// keeps `$name` expansion consistent on Windows.
+/// Windows env-var names are case-insensitive, so shell vars are canonicalised to uppercase
+/// there. POSIX names are case-sensitive (`x` and `X` differ), so this is a no-op elsewhere.
 pub(super) fn uppercase_var_names(list: &mut SequentialList) {
+    if !cfg!(windows) {
+        return;
+    }
     for item in &mut list.items {
         uppercase_sequence(&mut item.sequence);
     }
@@ -5085,7 +5093,7 @@ fn cmd_needs_bash_rewrite(cmd: &parser::Command) -> bool {
 }
 
 /// Under `--root`, an unquoted `$VAR` / `$(...)` word must be field-split and globbed by
-/// fastsh's root-fenced `expand_unquoted_glob` instead of `deno_task_shell`'s unfenced glob.
+/// nitrosh's root-fenced `expand_unquoted_glob` instead of `deno_task_shell`'s unfenced glob.
 fn word_needs_bash_eval_for_root(w: &parser::Word, under_root: bool) -> bool {
     (under_root
         && w.parts()
@@ -5288,6 +5296,7 @@ pub(super) fn literal_simple_command(list: &SequentialList) -> Option<(String, V
 mod tests {
     use super::*;
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn preprocess_command_cow_borrows_when_no_rewrite_trigger() {
         for cmd in [
@@ -5408,6 +5417,7 @@ mod tests {
         assert!(err.contains("unsupported redirection"), "{err}");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn output_redirect_targets_reject_win32_aliases() {
         for ok in ["out.txt", "NUL", "nul", "/dev/null", "C:/x/y.txt", "../a.txt", "sub/b.log", ""] {

@@ -1,10 +1,10 @@
-//! Explicit opt-in self-updater (`fastsh update [--check]`).
+//! Explicit opt-in self-updater (`nitrosh update [--check]`).
 //!
 //! Security & reliability invariants:
-//! - Strictly opt-in via `fastsh update [--check]` (zero background network calls).
+//! - Strictly opt-in via `nitrosh update [--check]` (zero background network calls).
 //! - Enforces `SsrfPolicy::Strict` + live env/WinINET proxy support via `web::client_for_strict_url`.
 //! - Pins HTTPS downloads strictly to official GitHub release hosts on every hop/redirect.
-//! - Verifies downloaded binary SHA-256 against `SHA256SUMS.txt` via Windows CNG (`hash_ops`)
+//! - Verifies downloaded binary SHA-256 against `SHA256SUMS.txt` (`hash_ops`)
 //!   BEFORE swapping the live executable.
 //! - Refuses to overwrite dev build trees (`target\debug`, `target\release`) or package-manager
 //!   managed paths (`scoop`, `winget`, `WindowsApps`).
@@ -22,7 +22,7 @@ use serde::Deserialize;
 
 use crate::{hash_ops, web};
 
-const RELEASES_LATEST_URL: &str = "https://api.github.com/repos/QwinkleTee/fastsh/releases/latest";
+const RELEASES_LATEST_URL: &str = "https://api.github.com/repos/ashishjeswani/nitrosh/releases/latest";
 const MAX_METADATA_BYTES: usize = 512 * 1024;
 const MAX_BINARY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
@@ -43,17 +43,22 @@ struct GithubAsset {
     browser_download_url: String,
 }
 
+/// Release asset for this build: `nitrosh-<os>-<arch>[.exe]` (matches `.github/workflows/release.yml`).
 fn current_asset_name() -> Result<&'static str, String> {
-    if cfg!(target_arch = "x86_64") {
-        Ok("fastsh-windows-x86_64.exe")
-    } else if cfg!(target_arch = "aarch64") {
-        Ok("fastsh-windows-arm64.exe")
-    } else {
-        Err(format!(
-            "unsupported CPU architecture '{}' for prebuilt Windows release assets",
-            std::env::consts::ARCH
-        ))
-    }
+    let name = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => "nitrosh-windows-x86_64.exe",
+        ("windows", "aarch64") => "nitrosh-windows-arm64.exe",
+        ("macos", "aarch64") => "nitrosh-macos-arm64",
+        ("macos", "x86_64") => "nitrosh-macos-x86_64",
+        ("linux", "x86_64") => "nitrosh-linux-x86_64",
+        ("linux", "aarch64") => "nitrosh-linux-arm64",
+        (os, arch) => {
+            return Err(format!(
+                "no prebuilt nitrosh release for {os}/{arch}; build from source with `cargo build --release --locked`"
+            ))
+        }
+    };
+    Ok(name)
 }
 
 fn is_pinned_github_url(url: &Url) -> bool {
@@ -117,8 +122,8 @@ fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Result<String, S
     ))
 }
 
-/// Package manager that owns an executable's location (Issue #121). `fastsh install` uses
-/// such binaries in place; `fastsh update` refuses to replace them.
+/// Package manager that owns an executable's location (Issue #121). `nitrosh install` uses
+/// such binaries in place; `nitrosh update` refuses to replace them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ManagedInstallKind {
     Scoop,
@@ -195,7 +200,7 @@ fn check_updatable_exe_path(exe_path: &Path) -> Result<(), String> {
     let lower = normalized_exe_path(exe_path);
     if is_cargo_build(&lower) {
         return Err(format!(
-            "refusing to self-update a Cargo build artifact ({}). Install via `fastsh install` or rebuild with `cargo build --release --locked`.",
+            "refusing to self-update a Cargo build artifact ({}). Install via `nitrosh install` or rebuild with `cargo build --release --locked`.",
             exe_path.display()
         ));
     }
@@ -209,20 +214,20 @@ fn check_updatable_exe_path(exe_path: &Path) -> Result<(), String> {
     };
     match managed {
         Some(ManagedInstallKind::Scoop) => Err(format!(
-            "fastsh appears to be managed by Scoop ({}). Run `scoop update fastsh` instead.",
+            "nitrosh appears to be managed by Scoop ({}). Run `scoop update nitrosh` instead.",
             exe_path.display()
         )),
         Some(ManagedInstallKind::WingetOrMsix) => Err(format!(
-            "fastsh appears to be managed by winget/MSIX ({}). Run `winget upgrade fastsh` instead.",
+            "nitrosh appears to be managed by winget/MSIX ({}). Run `winget upgrade nitrosh` instead.",
             exe_path.display()
         )),
         None => Ok(()),
     }
 }
 
-/// Best-effort sweep of leftover `fastsh.exe.old.<pid>` and `fastsh.exe.tmp.<pid>` artifacts
+/// Best-effort sweep of leftover `nitrosh.exe.old.<pid>` and `nitrosh.exe.tmp.<pid>` artifacts
 /// next to `exe_path` (locked files still held by an older running MCP server are skipped safely).
-/// Only all-digit PID suffixes belong to fastsh; user backups such as `fastsh.exe.old.backup` stay.
+/// Only all-digit PID suffixes belong to nitrosh; user backups such as `nitrosh.exe.old.backup` stay.
 pub(crate) fn cleanup_stale_exe_artifacts(exe_path: &Path) {
     let Some(dir) = exe_path.parent() else {
         return;
@@ -336,7 +341,7 @@ async fn stream_download_to_file(
             Ok(Some(c)) => c,
             Ok(None) => break,
             Err(e) => {
-                // Never leave a partial `fastsh.exe.tmp.<pid>` behind on a dropped connection.
+                // Never leave a partial `nitrosh.exe.tmp.<pid>` behind on a dropped connection.
                 drop(file);
                 let _ = fs::remove_file(dst);
                 return Err(format!("download read error: {e}"));
@@ -400,7 +405,7 @@ pub async fn run_update(check_only: bool) -> Result<String, String> {
     let current_ver = parse_semver(current_str)
         .ok_or_else(|| format!("invalid current package version '{current_str}'"))?;
     let exe_path = std::env::current_exe()
-        .map_err(|e| format!("failed to locate current fastsh executable: {e}"))?;
+        .map_err(|e| format!("failed to locate current nitrosh executable: {e}"))?;
     // `--check` and package-managed binaries never touch files next to the executable.
     let updatable = check_updatable_exe_path(&exe_path);
     if !check_only && updatable.is_ok() {
@@ -429,18 +434,18 @@ pub async fn run_update(check_only: bool) -> Result<String, String> {
 
     if latest_ver <= current_ver {
         return Ok(format!(
-            "fastsh v{current_str} is already up to date (latest: v{latest_clean}).\n"
+            "nitrosh v{current_str} is already up to date (latest: v{latest_clean}).\n"
         ));
     }
 
     if check_only {
         let link = if release.html_url.is_empty() {
-            format!("https://github.com/QwinkleTee/fastsh/releases/tag/{}", release.tag_name)
+            format!("https://github.com/ashishjeswani/nitrosh/releases/tag/{}", release.tag_name)
         } else {
             release.html_url
         };
         return Ok(format!(
-            "Update available: fastsh v{current_str} -> v{latest_clean}\nRelease: {link}\nRun `fastsh update` to download, verify SHA-256, and replace the binary.\n"
+            "Update available: nitrosh v{current_str} -> v{latest_clean}\nRelease: {link}\nRun `nitrosh update` to download, verify SHA-256, and replace the binary.\n"
         ));
     }
 
@@ -499,6 +504,15 @@ pub async fn run_update(check_only: bool) -> Result<String, String> {
         ));
     }
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = fs::set_permissions(&tmp_exe, fs::Permissions::from_mode(0o755)) {
+            let _ = fs::remove_file(&tmp_exe);
+            return Err(format!("failed to mark downloaded binary executable: {e}"));
+        }
+    }
+
     if let Err(e) = replace_exe_atomic(&tmp_exe, &exe_path) {
         let _ = fs::remove_file(&tmp_exe);
         return Err(e);
@@ -506,7 +520,7 @@ pub async fn run_update(check_only: bool) -> Result<String, String> {
     cleanup_stale_exe_artifacts(&exe_path);
 
     Ok(format!(
-        "Updated fastsh v{current_str} -> v{latest_clean} ({dl_bytes} bytes, SHA-256 verified: {actual_sha})\nBinary: {}\nNote: restart any running MCP clients/sessions to load the updated binary.\n",
+        "Updated nitrosh v{current_str} -> v{latest_clean} ({dl_bytes} bytes, SHA-256 verified: {actual_sha})\nBinary: {}\nNote: restart any running MCP clients/sessions to load the updated binary.\n",
         exe_path.display()
     ))
 }
@@ -524,43 +538,43 @@ mod tests {
 
         assert!(is_pinned_github_url(&Url::parse(RELEASES_LATEST_URL).unwrap()));
         assert!(is_pinned_github_url(
-            &Url::parse("https://release-assets.githubusercontent.com/fastsh.exe").unwrap()
+            &Url::parse("https://release-assets.githubusercontent.com/nitrosh.exe").unwrap()
         ));
         assert!(!is_pinned_github_url(
-            &Url::parse("http://api.github.com/repos/QwinkleTee/fastsh/releases/latest").unwrap()
+            &Url::parse("http://api.github.com/repos/ashishjeswani/nitrosh/releases/latest").unwrap()
         ));
         assert!(!is_pinned_github_url(
-            &Url::parse("https://evil.example.com/fastsh.exe").unwrap()
+            &Url::parse("https://evil.example.com/nitrosh.exe").unwrap()
         ));
 
         let sha_good = "a".repeat(64);
         let sums = format!(
-            "{sha_good}  fastsh-windows-x86_64.exe\n{}  fastsh-windows-arm64.exe\n",
+            "{sha_good}  nitrosh-windows-x86_64.exe\n{}  nitrosh-windows-arm64.exe\n",
             "b".repeat(64)
         );
         assert_eq!(
-            parse_sha256_for_asset(&sums, "fastsh-windows-x86_64.exe").unwrap(),
+            parse_sha256_for_asset(&sums, "nitrosh-windows-x86_64.exe").unwrap(),
             sha_good
         );
         assert!(parse_sha256_for_asset(&sums, "missing.exe").is_err());
 
-        assert!(check_updatable_exe_path(Path::new(r"C:\repo\target\release\fastsh.exe")).is_err());
-        assert!(check_updatable_exe_path(Path::new(r"C:\Users\u\scoop\apps\fastsh\fastsh.exe")).is_err());
-        assert!(check_updatable_exe_path(Path::new(r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\fastsh.exe")).is_err());
-        assert!(check_updatable_exe_path(Path::new(r"C:\Users\u\AppData\Local\fastsh\fastsh.exe")).is_ok());
+        assert!(check_updatable_exe_path(Path::new(r"C:\repo\target\release\nitrosh.exe")).is_err());
+        assert!(check_updatable_exe_path(Path::new(r"C:\Users\u\scoop\apps\nitrosh\nitrosh.exe")).is_err());
+        assert!(check_updatable_exe_path(Path::new(r"C:\Users\u\AppData\Local\Microsoft\WindowsApps\nitrosh.exe")).is_err());
+        assert!(check_updatable_exe_path(Path::new(r"C:\Users\u\AppData\Local\nitrosh\nitrosh.exe")).is_ok());
     }
 
     #[test]
     fn replace_exe_atomic_swaps_and_cleans_stale_artifacts() {
-        let dir = std::env::temp_dir().join(format!("fastsh_update_swap_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_update_swap_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
-        let target = dir.join("fastsh.exe");
-        let tmp = dir.join("fastsh.exe.tmp.999");
-        let stale_old = dir.join("fastsh.exe.old.123");
-        let keep_backup = dir.join("fastsh.exe.old.backup");
-        let keep_binary = dir.join("fastsh.exe.tmp.fastsh.exe");
+        let target = dir.join("nitrosh.exe");
+        let tmp = dir.join("nitrosh.exe.tmp.999");
+        let stale_old = dir.join("nitrosh.exe.old.123");
+        let keep_backup = dir.join("nitrosh.exe.old.backup");
+        let keep_binary = dir.join("nitrosh.exe.tmp.nitrosh.exe");
         let keep_other = dir.join("other.txt");
         fs::write(&target, b"old_bin").unwrap();
         fs::write(&tmp, b"new_bin").unwrap();
@@ -577,7 +591,7 @@ mod tests {
         assert!(!stale_old.exists(), "stale .old.* artifact must be swept");
         assert!(
             keep_backup.exists() && keep_binary.exists(),
-            "only PID suffixes belong to fastsh"
+            "only PID suffixes belong to nitrosh"
         );
         assert!(keep_other.exists(), "unrelated files must remain untouched");
 
@@ -587,9 +601,9 @@ mod tests {
     #[test]
     fn parse_sha256_for_asset_strips_utf8_bom() {
         let hex = "a".repeat(64);
-        let sums = format!("\u{FEFF}{hex}  fastsh-windows-x86_64.exe\n");
+        let sums = format!("\u{FEFF}{hex}  nitrosh-windows-x86_64.exe\n");
         assert_eq!(
-            parse_sha256_for_asset(&sums, "fastsh-windows-x86_64.exe").unwrap(),
+            parse_sha256_for_asset(&sums, "nitrosh-windows-x86_64.exe").unwrap(),
             hex
         );
     }
@@ -598,32 +612,32 @@ mod tests {
     #[test]
     fn managed_install_normalizes_dot_components_issue121() {
         for (path, expected) in [
-            (r"D:\scoop\.\apps\fastsh\current\fastsh.exe", Some(ManagedInstallKind::Scoop)),
-            (r"D:\WinGet\.\Links\fastsh.exe", Some(ManagedInstallKind::WingetOrMsix)),
-            (r"D:\scoop\apps\..\tools\fastsh.exe", None),
-            (r"D:\scoop\apps\demo\target\.\release\fastsh.exe", None),
+            (r"D:\scoop\.\apps\nitrosh\current\nitrosh.exe", Some(ManagedInstallKind::Scoop)),
+            (r"D:\WinGet\.\Links\nitrosh.exe", Some(ManagedInstallKind::WingetOrMsix)),
+            (r"D:\scoop\apps\..\tools\nitrosh.exe", None),
+            (r"D:\scoop\apps\demo\target\.\release\nitrosh.exe", None),
         ] {
             assert_eq!(detect_managed_install_kind(Path::new(path)), expected, "{path}");
         }
-        assert!(check_updatable_exe_path(Path::new(r"D:\repo\target\.\release\fastsh.exe")).is_err());
+        assert!(check_updatable_exe_path(Path::new(r"D:\repo\target\.\release\nitrosh.exe")).is_err());
     }
 
     #[cfg(windows)]
     #[test]
     fn managed_install_detection_uses_package_layout_issue121() {
         let custom = Path::new(r"D:/My Apps/");
-        assert!(under_scoop_root(r"d:\my apps\apps\fastsh\current\fastsh.exe", custom));
-        assert!(!under_scoop_root(r"d:\my apps2\apps\fastsh\current\fastsh.exe", custom));
-        assert!(!under_scoop_root(r"d:\my apps\apps\fastsh.exe", Path::new("relative")));
+        assert!(under_scoop_root(r"d:\my apps\apps\nitrosh\current\nitrosh.exe", custom));
+        assert!(!under_scoop_root(r"d:\my apps2\apps\nitrosh\current\nitrosh.exe", custom));
+        assert!(!under_scoop_root(r"d:\my apps\apps\nitrosh.exe", Path::new("relative")));
         for dev in [
-            r"D:\src\scoop\fastsh\target\release\fastsh.exe",
-            r"D:\src\winget\fastsh\target\debug\fastsh.exe",
-            r"D:\src\scoop\experiments\fastsh.exe",
+            r"D:\src\scoop\nitrosh\target\release\nitrosh.exe",
+            r"D:\src\winget\nitrosh\target\debug\nitrosh.exe",
+            r"D:\src\scoop\experiments\nitrosh.exe",
         ] {
             assert_eq!(detect_managed_install_kind(Path::new(dev)), None, "{dev}");
             assert!(check_updatable_exe_path(Path::new(dev)).is_err(), "{dev}");
         }
-        for managed in [r"D:/SCOOP/apps/fastsh/current/fastsh.exe", r"D:\scoop\shims\fastsh.exe"] {
+        for managed in [r"D:/SCOOP/apps/nitrosh/current/nitrosh.exe", r"D:\scoop\shims\nitrosh.exe"] {
             assert_eq!(
                 detect_managed_install_kind(Path::new(managed)),
                 Some(ManagedInstallKind::Scoop),
@@ -631,9 +645,9 @@ mod tests {
             );
         }
         for managed in [
-            r"D:\WinGet\Packages\fastsh\fastsh.exe",
-            r"D:\Microsoft\WinGet\Links\fastsh.exe",
-            r"D:\Microsoft\WindowsApps\fastsh.exe",
+            r"D:\WinGet\Packages\nitrosh\nitrosh.exe",
+            r"D:\Microsoft\WinGet\Links\nitrosh.exe",
+            r"D:\Microsoft\WindowsApps\nitrosh.exe",
         ] {
             assert_eq!(
                 detect_managed_install_kind(Path::new(managed)),

@@ -1,6 +1,6 @@
 # AI Agent Setup Guide
 
-`fastsh install --with-rules` sets up the binary, MCP server configs, usage rules, `PreToolUse` enforcement hooks, and a Windows Start Menu shortcut in one step.
+`nitrosh install --with-rules` sets up the binary, MCP server configs, usage rules, `PreToolUse` enforcement hooks, and a Windows Start Menu shortcut in one step.
 
 ---
 
@@ -8,27 +8,27 @@
 
 ```powershell
 # Preview detected agents, config paths, and Start Menu shortcut without editing disk
-.\fastsh-windows-x86_64.exe install --dry-run
+.\nitrosh-windows-x86_64.exe install --dry-run
 
-# Install to %LOCALAPPDATA%\fastsh\fastsh.exe, add Start Menu shortcut, patch MCP configs (.fastsh.bak backups), and enable rules + hooks
-.\fastsh-windows-x86_64.exe install --with-rules
+# Install to %LOCALAPPDATA%\nitrosh\nitrosh.exe, add Start Menu shortcut, patch MCP configs (.nitrosh.bak backups), and enable rules + hooks
+.\nitrosh-windows-x86_64.exe install --with-rules
 
 # Optional variants: rules without PreToolUse hooks, only specific agents, or built-ins fenced to one repo
-.\fastsh-windows-x86_64.exe install --with-rules --no-hooks
-.\fastsh-windows-x86_64.exe install --only claude-code,devin --with-rules
-.\fastsh-windows-x86_64.exe install --root C:\my\repo --with-rules
-.\fastsh-windows-x86_64.exe install --no-copy --with-rules          # keep current exe in place (auto-enabled for Scoop/winget)
-.\fastsh-windows-x86_64.exe install --binary C:\tools\fastsh.exe    # register an explicit fastsh binary path
+.\nitrosh-windows-x86_64.exe install --with-rules --no-hooks
+.\nitrosh-windows-x86_64.exe install --only claude-code,devin --with-rules
+.\nitrosh-windows-x86_64.exe install --root C:\my\repo --with-rules
+.\nitrosh-windows-x86_64.exe install --no-copy --with-rules          # keep current exe in place (auto-enabled for Scoop/winget)
+.\nitrosh-windows-x86_64.exe install --binary C:\tools\nitrosh.exe    # register an explicit nitrosh binary path
 ```
 
-Restart your client (or reload MCP servers), then run `fastsh doctor`.
+Restart your client (or reload MCP servers), then run `nitrosh doctor`.
 
-- **Enforced by `--with-rules`:** Writes task-based usage rules for Antigravity (`trigger: always_on`), Claude Code, Codex CLI, ZCode, DSH, Grok, Hermes (`SOUL.md`), OpenCode, Oh-My-Pi, Pi, OpenClaw (`workspace/AGENTS.md`), MiniMax Code, Kimi Code, Copilot CLI (`copilot-instructions.md`), CodeBuddy / WorkBuddy Code (`CODEBUDDY.md`), Qoder CLI, Strata (`data/agent/home/AGENTS.md`), and AtomCode (`ATOMCODE.md`), plus `PreToolUse` hooks/guards (`hooks.json`, `settings.json`, `.zcode/cli/config.json`, `fastsh-guard.mjs` + `cordis.patch.yml` for DSH/Strata, or `extensions/fastsh-guard.ts` for Oh-My-Pi/Pi) calling `fastsh hook <antigravity|claude-code|zcode|atomcode>` (or in-process guards for DSH/Strata/Oh-My-Pi/Pi) to prevent accidental PowerShell/Bash fallbacks. Rules and hooks are installed only when `fastsh` MCP is detected and configured for that host (`# allow-shell` guidance is emitted only when hooks are enabled), and hooks fail open (`ask` / `{}` / `{"action":"allow"}`) if `fastsh` MCP is unconfigured, on missing binary, daemons, `FASTSH_DISABLE_HOOK=1`, or commands containing `# allow-shell`.
-- **Explicit self-update:** Run `fastsh update --check` to check for a newer GitHub release or `fastsh update` to download, verify against `SHA256SUMS.txt`, and swap in place (never runs automatically; refuses dev/Scoop/winget-managed paths).
-- **Clean uninstall:** Removes `fastsh` MCP entries, installed rules, `fastsh` hook entries, and the Start Menu shortcut (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\fastsh.lnk`):
+- **Enforced by `--with-rules`:** Writes task-based usage rules for Antigravity (`trigger: always_on`), Claude Code, Codex CLI, ZCode, DSH, Grok, Hermes (`SOUL.md`), OpenCode, Oh-My-Pi, Pi, OpenClaw (`workspace/AGENTS.md`), MiniMax Code, Kimi Code, Copilot CLI (`copilot-instructions.md`), CodeBuddy / WorkBuddy Code (`CODEBUDDY.md`), Qoder CLI, Strata (`data/agent/home/AGENTS.md`), and AtomCode (`ATOMCODE.md`), plus `PreToolUse` hooks/guards (`hooks.json`, `settings.json`, `.zcode/cli/config.json`, `nitrosh-guard.mjs` + `cordis.patch.yml` for DSH/Strata, or `extensions/nitrosh-guard.ts` for Oh-My-Pi/Pi) calling `nitrosh hook <antigravity|claude-code|zcode|atomcode>` (or in-process guards for DSH/Strata/Oh-My-Pi/Pi) to prevent accidental PowerShell/Bash fallbacks. Rules and hooks are installed only when `nitrosh` MCP is detected and configured for that host (`# allow-shell` guidance is emitted only when hooks are enabled), and hooks fail open (`ask` / `{}` / `{"action":"allow"}`) if `nitrosh` MCP is unconfigured, on missing binary, daemons, `NITROSH_DISABLE_HOOK=1`, or commands containing `# allow-shell`.
+- **Explicit self-update:** Run `nitrosh update --check` to check for a newer GitHub release or `nitrosh update` to download, verify against `SHA256SUMS.txt`, and swap in place (never runs automatically; refuses dev/Scoop/winget-managed paths).
+- **Clean uninstall:** Removes `nitrosh` MCP entries, installed rules, `nitrosh` hook entries, and the Start Menu shortcut (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\nitrosh.lnk`):
   ```powershell
-  fastsh uninstall
-  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\fastsh"
+  nitrosh uninstall
+  Remove-Item -Recurse -Force -ErrorAction SilentlyContinue "$env:LOCALAPPDATA\nitrosh"
   ```
 
 ---
@@ -38,29 +38,29 @@ Restart your client (or reload MCP servers), then run `fastsh doctor`.
 Paste into rules/instructions for Cursor, Windsurf, Codex CLI, Claude Desktop, or Muse so the model uses `run_batch` and zero-spawn built-ins immediately:
 
 ```markdown
-# Prefer `fastsh` MCP for Local Commands, Parallel Batches & Web Docs
+# Prefer `nitrosh` MCP for Local Commands, Parallel Batches & Web Docs
 
-- Default to `fastsh` MCP (`run`, `run_batch`, `session`) over PowerShell/Bash for searches, file counts, log/JSON inspection, multi-step checks, and web docs.
+- Default to `nitrosh` MCP (`run`, `run_batch`, `session`) over PowerShell/Bash for searches, file counts, log/JSON inspection, multi-step checks, and web docs.
 - Batch independent commands in `run_batch` with top-level `cwd` + `cmds: [...]` (or `jobs: [{id, cmd, after: ["prev"]}]` via `$OUT_prev` / `$FILE_prev`). Keep the default `8,800 B` cap unless you need more.
 - Use zero-spawn built-ins instead of `python -c`: `rg` (`--counts`, `-N -I`), `fd -H --no-ignore -t f`, `fd ... | xargs wc -l | grep -v ' total$' | sort -rn`, `outline`, `slice a:1-80 b:20-90`, `awk`, `jq`, `sed`, `diff`, `stat`, `du`, `compact`.
 - Keep payloads under context budgets: pass `compact: true` for builds/tests/logs/diffs, set explicit `max_output_bytes` (e.g. `4000`–`8000`) on large reads, and narrow reads with `outline --match`, `slice file:a-b`, or `rg --counts`.
 - Read web pages in 2 steps: `fetch <url>` for the `L...` map (1-hour cache), then `--query`, `--section`, `--find`, or `--lines A-B` (< 10 ms; `--fresh` bypasses cache).
 - Run servers/watchers via `session(action="start", cmd="...", wait_for="READY"|"port:3000")`, then `read`, `write`, `kill`.
-- Subset POSIX parser (no `if`/`for`/`while`/`case` loops, shell functions, or PowerShell cmdlets like `Get-ChildItem`; built-in `ls` omits `total` header lines): use `run_batch` (`cmds`) instead of loops. If `fastsh` returns `shell parse error` or `unsupported flag`, fall back immediately to the native shell or bypass a specific built-in with `FASTSH_NO_BUILTIN=<tool>`.
+- Subset POSIX parser (no `if`/`for`/`while`/`case` loops, shell functions, or PowerShell cmdlets like `Get-ChildItem`; built-in `ls` omits `total` header lines): use `run_batch` (`cmds`) instead of loops. If `nitrosh` returns `shell parse error` or `unsupported flag`, fall back immediately to the native shell or bypass a specific built-in with `NITROSH_NO_BUILTIN=<tool>`.
 ```
 
 ---
 
 ## 3. Manual Config Locations
 
-Print `<FASTSH_EXE>` first (`$env:LOCALAPPDATA\fastsh\fastsh.exe` — clients do not expand `%LOCALAPPDATA%` inside JSON/TOML):
+Print `<NITROSH_EXE>` first (`$env:LOCALAPPDATA\nitrosh\nitrosh.exe` — clients do not expand `%LOCALAPPDATA%` inside JSON/TOML):
 
 | Client | MCP Config | Rule Placement |
 | --- | --- | --- |
-| **Antigravity** | `%USERPROFILE%\.gemini\config\mcp_config.json` *(primary; also updates legacy `.gemini\antigravity\mcp_config.json` when present, sets eager tool flags)* | `%USERPROFILE%\.gemini\config\rules\fastsh.md` + `%USERPROFILE%\.gemini\config\skills\fastsh\SKILL.md` |
-| **Claude Code** | `%USERPROFILE%\.claude.json` (`claude mcp add fastsh -- "<FASTSH_EXE>" mcp`) | `%USERPROFILE%\.claude\rules\fastsh.md` or `CLAUDE.md` (`CLAUDE_CONFIG_DIR` moves all of these) |
+| **Antigravity** | `%USERPROFILE%\.gemini\config\mcp_config.json` *(primary; also updates legacy `.gemini\antigravity\mcp_config.json` when present, sets eager tool flags)* | `%USERPROFILE%\.gemini\config\rules\nitrosh.md` + `%USERPROFILE%\.gemini\config\skills\nitrosh\SKILL.md` |
+| **Claude Code** | `%USERPROFILE%\.claude.json` (`claude mcp add nitrosh -- "<NITROSH_EXE>" mcp`) | `%USERPROFILE%\.claude\rules\nitrosh.md` or `CLAUDE.md` (`CLAUDE_CONFIG_DIR` moves all of these) |
 | **Claude Desktop** | `%APPDATA%\Claude\claude_desktop_config.json` | Project / Custom Instructions |
-| **Cursor** | `%USERPROFILE%\.cursor\mcp.json` or `.cursor/mcp.json` | `.cursor/rules/fastsh.mdc` or `AGENTS.md` |
+| **Cursor** | `%USERPROFILE%\.cursor\mcp.json` or `.cursor/mcp.json` | `.cursor/rules/nitrosh.mdc` or `AGENTS.md` |
 | **Devin** | `%APPDATA%\devin\mcp_config.json` *(Desktop & Devin - Next)* | Project / Custom Instructions |
 | **Windsurf** | `%USERPROFILE%\.codeium\windsurf\mcp_config.json` | `.windsurfrules` or `AGENTS.md` |
 | **Codex CLI** | `%USERPROFILE%\.codex\config.toml` *(TOML below)* | `%USERPROFILE%\.codex\AGENTS.md` *(written by `--with-rules`)* or workspace `AGENTS.md` |
@@ -86,21 +86,21 @@ Standard JSON clients (`Antigravity`, `Claude Code`, `Claude Desktop`, `Cursor`,
 ```json
 {
   "mcpServers": {
-    "fastsh": { "command": "<FASTSH_EXE>", "args": ["mcp"] }
+    "nitrosh": { "command": "<NITROSH_EXE>", "args": ["mcp"] }
   }
 }
 ```
 
-**AtomCode on Windows.** Run `fastsh install --only atomcode --with-rules` again to upgrade an older hook. The installer uses Windows PowerShell for executable paths with spaces or special characters. To verify enforcement, run `atomcode hooks test PreToolUse` and check the hook's status and JSON output. AtomCode 5.2.10 can exit successfully even when the hook fails to start.
+**AtomCode on Windows.** Run `nitrosh install --only atomcode --with-rules` again to upgrade an older hook. The installer uses Windows PowerShell for executable paths with spaces or special characters. To verify enforcement, run `atomcode hooks test PreToolUse` and check the hook's status and JSON output. AtomCode 5.2.10 can exit successfully even when the hook fails to start.
 
-The installer preserves a user-defined `hooks.fastsh-enforce` and reports the conflict. If `mcpServers.fastsh.disabled` is `true`, installation skips the AtomCode configuration, rules and hooks. An existing fastsh hook lets bash through while MCP is disabled.
+The installer preserves a user-defined `hooks.nitrosh-enforce` and reports the conflict. If `mcpServers.nitrosh.disabled` is `true`, installation skips the AtomCode configuration, rules and hooks. An existing nitrosh hook lets bash through while MCP is disabled.
 
 Oh-My-Pi (`%USERPROFILE%\.omp\agent\mcp.json`):
 
 ```json
 {
   "mcpServers": {
-    "fastsh": { "type": "stdio", "command": "<FASTSH_EXE>", "args": ["mcp"], "enabled": true }
+    "nitrosh": { "type": "stdio", "command": "<NITROSH_EXE>", "args": ["mcp"], "enabled": true }
   }
 }
 ```
@@ -110,7 +110,7 @@ Copilot CLI (`%COPILOT_HOME%\mcp-config.json`; `tools` defaults to `["*"]`, and 
 ```json
 {
   "mcpServers": {
-    "fastsh": { "type": "local", "command": "<FASTSH_EXE>", "args": ["mcp"], "tools": ["*"] }
+    "nitrosh": { "type": "local", "command": "<NITROSH_EXE>", "args": ["mcp"], "tools": ["*"] }
   }
 }
 ```
@@ -121,7 +121,7 @@ OpenClaw (`%OPENCLAW_CONFIG_PATH%` or `%OPENCLAW_STATE_DIR%\openclaw.json`; JSON
 {
   "mcp": {
     "servers": {
-      "fastsh": { "command": "<FASTSH_EXE>", "args": ["mcp"] }
+      "nitrosh": { "command": "<NITROSH_EXE>", "args": ["mcp"] }
     }
   }
 }
@@ -133,7 +133,7 @@ Muse (`%XDG_CONFIG_HOME%\muse\settings.json`):
 {
   "schema_version": 1,
   "mcpServers": {
-    "fastsh": { "type": "stdio", "command": "<FASTSH_EXE>", "args": ["mcp"], "enabled": true }
+    "nitrosh": { "type": "stdio", "command": "<NITROSH_EXE>", "args": ["mcp"], "enabled": true }
   }
 }
 ```
@@ -144,7 +144,7 @@ OpenCode (`%XDG_CONFIG_HOME%\opencode\opencode.json` / `opencode.jsonc`):
 {
   "mcp": {
     "servers": {
-      "fastsh": { "type": "local", "command": ["<FASTSH_EXE>", "mcp"] }
+      "nitrosh": { "type": "local", "command": ["<NITROSH_EXE>", "mcp"] }
     }
   }
 }
@@ -153,8 +153,8 @@ OpenCode (`%XDG_CONFIG_HOME%\opencode\opencode.json` / `opencode.jsonc`):
 Codex CLI (`~/.codex/config.toml`) & Grok (`~/.grok/config.toml`):
 
 ```toml
-[mcp_servers.fastsh]
-command = '<FASTSH_EXE>'
+[mcp_servers.nitrosh]
+command = '<NITROSH_EXE>'
 args = ['mcp']
 ```
 
@@ -162,8 +162,8 @@ Hermes (`%HERMES_HOME%\config.yaml`):
 
 ```yaml
 mcp_servers:
-  fastsh:
-    command: '<FASTSH_EXE>'
+  nitrosh:
+    command: '<NITROSH_EXE>'
     args: ['mcp']
 ```
 
@@ -173,7 +173,7 @@ ZCode (`~/.zcode/cli/config.json`):
 {
   "mcp": {
     "servers": {
-      "fastsh": { "type": "stdio", "command": "<FASTSH_EXE>", "args": ["mcp"], "enabled": true }
+      "nitrosh": { "type": "stdio", "command": "<NITROSH_EXE>", "args": ["mcp"], "enabled": true }
     }
   }
 }
@@ -183,12 +183,12 @@ DSH (`~/.dsh/profiles/web/cordis.patch.yml`) & Strata (`%STRATA_HOME%\data\agent
 
 ```yaml
 - insert:
-    - id: mcp-fastsh
+    - id: mcp-nitrosh
       name: '@deepseek-ai/dsh-mcp-client'
       config:
-        serverName: fastsh
+        serverName: nitrosh
         transport: stdio
-        command: '<FASTSH_EXE>'
+        command: '<NITROSH_EXE>'
         args:
           - 'mcp'
 ```
@@ -199,20 +199,20 @@ DSH (`~/.dsh/profiles/web/cordis.patch.yml`) & Strata (`%STRATA_HOME%\data\agent
 
 | Env Var | Purpose | Example |
 | --- | --- | --- |
-| `FASTSH_ROOT` | Workspace root fence for built-in FS ops + `cwd` (same as `--root`; not an OS sandbox) | `C:\my\repo` |
-| `FASTSH_NO_BUILTIN` | Bypass named built-ins (`awk,jq`) or all (`1`/`*`) to external `PATH` binaries | `awk,jq` |
-| `FASTSH_MAX_OUTPUT_BYTES` | Override caps (`16384` `run` / `8800` `run_batch`, `0` disables) | `12000` |
-| `FASTSH_FALLBACK_ENCODING` | Fallback encoding for non-UTF-8 files (`rg` / `iconv`, e.g. `cp932`, `utf-16le`) | `cp932` |
-| `FASTSH_NO_CACHE` | Disable the 64 MB RAM workspace cache (`1`/`true`/`yes`) | `1` |
-| `FASTSH_QUIET` | Suppress interactive CLI `fastsh run` timing footnote on stderr (`1`/`true`/`yes`; pipes/redirects are always clean) | `1` |
-| `FASTSH_NO_METRICS` | Disable `%LOCALAPPDATA%\fastsh\metrics.jsonl` recording (any value except `0`/`false`/`no`/`off`) | `1` |
-| `FASTSH_METRICS_PATH` | Override local telemetry ledger path | `C:\path\to\metrics.jsonl` |
-| `FASTSH_LOCALES_DIR` | Override custom `fastsh ui` JSON locale pack directory (default `%LOCALAPPDATA%\fastsh\locales`) | `C:\path\to\locales` |
-| `FASTSH_NO_DOUBLE_CLICK_UI` | Disable 0-arg Explorer double-click `fastsh ui` launch (`1`/`true`/`yes`/`on`) | `1` |
-| `FASTSH_DISABLE_HOOK` | Bypass `fastsh hook` / guard enforcement (any value except `0`/`false`/`no`/`off`; or use `# allow-shell`) | `1` |
-| `FASTSH_SSRF_ALLOW_CIDRS` | Comma-separated IPv4/IPv6 CIDRs explicitly permitted on direct `fetch` (for corporate intranets; never bypasses `Strict` cross-origin redirects or `websearch --fetch`) | `10.20.0.0/16` |
+| `NITROSH_ROOT` | Workspace root fence for built-in FS ops + `cwd` (same as `--root`; not an OS sandbox) | `C:\my\repo` |
+| `NITROSH_NO_BUILTIN` | Bypass named built-ins (`awk,jq`) or all (`1`/`*`) to external `PATH` binaries | `awk,jq` |
+| `NITROSH_MAX_OUTPUT_BYTES` | Override caps (`16384` `run` / `8800` `run_batch`, `0` disables) | `12000` |
+| `NITROSH_FALLBACK_ENCODING` | Fallback encoding for non-UTF-8 files (`rg` / `iconv`, e.g. `cp932`, `utf-16le`) | `cp932` |
+| `NITROSH_NO_CACHE` | Disable the 64 MB RAM workspace cache (`1`/`true`/`yes`) | `1` |
+| `NITROSH_QUIET` | Suppress interactive CLI `nitrosh run` timing footnote on stderr (`1`/`true`/`yes`; pipes/redirects are always clean) | `1` |
+| `NITROSH_NO_METRICS` | Disable `%LOCALAPPDATA%\nitrosh\metrics.jsonl` recording (any value except `0`/`false`/`no`/`off`) | `1` |
+| `NITROSH_METRICS_PATH` | Override local telemetry ledger path | `C:\path\to\metrics.jsonl` |
+| `NITROSH_LOCALES_DIR` | Override custom `nitrosh ui` JSON locale pack directory (default `%LOCALAPPDATA%\nitrosh\locales`) | `C:\path\to\locales` |
+| `NITROSH_NO_DOUBLE_CLICK_UI` | Disable 0-arg Explorer double-click `nitrosh ui` launch (`1`/`true`/`yes`/`on`) | `1` |
+| `NITROSH_DISABLE_HOOK` | Bypass `nitrosh hook` / guard enforcement (any value except `0`/`false`/`no`/`off`; or use `# allow-shell`) | `1` |
+| `NITROSH_SSRF_ALLOW_CIDRS` | Comma-separated IPv4/IPv6 CIDRs explicitly permitted on direct `fetch` (for corporate intranets; never bypasses `Strict` cross-origin redirects or `websearch --fetch`) | `10.20.0.0/16` |
 | `CODEX_HOME` | Override Codex CLI config & `AGENTS.md` directory (supports `~`; default `%USERPROFILE%\.codex`) | `~/.codex` |
-| `CLAUDE_CONFIG_DIR` | Override Claude Code config directory for `.claude.json`, `rules\fastsh.md`, and `settings.json` (supports `~`; default `.claude.json` in `%USERPROFILE%`, rules & settings in `%USERPROFILE%\.claude`) | `D:\claude-config` |
+| `CLAUDE_CONFIG_DIR` | Override Claude Code config directory for `.claude.json`, `rules\nitrosh.md`, and `settings.json` (supports `~`; default `.claude.json` in `%USERPROFILE%`, rules & settings in `%USERPROFILE%\.claude`) | `D:\claude-config` |
 | `HERMES_HOME` | Override Hermes agent config directory (supports `~`; default `%LOCALAPPDATA%\hermes`) | `~/.hermes` |
 | `XDG_CONFIG_HOME` | Override XDG config root for OpenCode & Muse (supports `~`; default `%USERPROFILE%\.config`) | `~/.config` |
 | `PI_CODING_AGENT_DIR` | Override Pi agent config directory (supports `~`; default `%USERPROFILE%\.pi\agent`) | `~/.pi/agent` |
@@ -233,11 +233,11 @@ DSH (`~/.dsh/profiles/web/cordis.patch.yml`) & Strata (`%STRATA_HOME%\data\agent
 
 ## 5. Security Boundaries (`--root`, `fetch` SSRF Policy & Opt-Outs)
 
-1. **`--root` / `FASTSH_ROOT` is a built-in FS fence + `cwd` guardrail, NOT an OS sandbox:**
-   - Covers `fastsh` built-in reads, writes, unlinks, shell redirects, globs, recursive `cp`/`rm`, `fetch -o`, and `cwd` (canonicalizing symlinks and NTFS junctions eagerly).
-   - External binaries (`git`, `cargo`, `node`, `python`, `powershell`, etc.) still execute under your normal Windows user token with normal process and network access. Do not expose `fastsh mcp` to untrusted prompts or repositories without OS-level isolation (VM, container, or Windows Sandbox).
+1. **`--root` / `NITROSH_ROOT` is a built-in FS fence + `cwd` guardrail, NOT an OS sandbox:**
+   - Covers `nitrosh` built-in reads, writes, unlinks, shell redirects, globs, recursive `cp`/`rm`, `fetch -o`, and `cwd` (canonicalizing symlinks and NTFS junctions eagerly).
+   - External binaries (`git`, `cargo`, `node`, `python`, `powershell`, etc.) still execute under your normal Windows user token with normal process and network access. Do not expose `nitrosh mcp` to untrusted prompts or repositories without OS-level isolation (VM, container, or Windows Sandbox).
 2. **`fetch` SSRF policy (`LoopbackOnly` vs `Strict`):**
-   - **Direct `fetch` (initial hop):** Uses route-first proxy/WinINET resolution (`HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` + Windows WinINET system proxy) and enforces `LoopbackOnly` (`127.0.0.1`, `localhost`, `[::1]`) plus explicit `FASTSH_SSRF_ALLOW_CIDRS` entries while blocking cloud IMDS (`169.254.169.254`), RFC1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`), link-local, multicast/reserved IPv4 & IPv6 (`::ffff:0:0/96`, NAT64, Teredo, 6to4, ULA, site-local, `2001:2::/48`), `.local`/`.internal`/`metadata*` hostnames, and DNS failures (fail-closed in `SsrfSafeResolver`).
+   - **Direct `fetch` (initial hop):** Uses route-first proxy/WinINET resolution (`HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` + Windows WinINET system proxy) and enforces `LoopbackOnly` (`127.0.0.1`, `localhost`, `[::1]`) plus explicit `NITROSH_SSRF_ALLOW_CIDRS` entries while blocking cloud IMDS (`169.254.169.254`), RFC1918 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), CGNAT (`100.64.0.0/10`), link-local, multicast/reserved IPv4 & IPv6 (`::ffff:0:0/96`, NAT64, Teredo, 6to4, ULA, site-local, `2001:2::/48`), `.local`/`.internal`/`metadata*` hostnames, and DNS failures (fail-closed in `SsrfSafeResolver`).
    - **Cross-origin redirects & `websearch --fetch`:** Enforce `Strict` mode, blocking loopback (`127.0.0.1`, `localhost`, `[::1]`) as well as all private/IMDS/reserved ranges above.
-3. **Built-in opt-outs (`FASTSH_NO_BUILTIN`):**
-   - Set `FASTSH_NO_BUILTIN=awk,jq` (comma-separated) or `FASTSH_NO_BUILTIN=1` / `*` to bypass built-in interception and run external `PATH` executables directly when a command requires full GNU/external behavior.
+3. **Built-in opt-outs (`NITROSH_NO_BUILTIN`):**
+   - Set `NITROSH_NO_BUILTIN=awk,jq` (comma-separated) or `NITROSH_NO_BUILTIN=1` / `*` to bypass built-in interception and run external `PATH` executables directly when a command requires full GNU/external behavior.

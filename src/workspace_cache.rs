@@ -2,9 +2,12 @@ use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
+#[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+#[cfg(windows)]
 use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+#[cfg(windows)]
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
@@ -13,10 +16,12 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::runner_win::{create_manual_reset_event, signal_event, OwnedHandle};
 use parking_lot::{Condvar, Mutex, RwLock};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{
     GetLastError, ERROR_IO_PENDING, ERROR_NOTIFY_ENUM_DIR, HANDLE, INVALID_HANDLE_VALUE,
     WAIT_OBJECT_0,
 };
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, ReadDirectoryChangesW, FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED,
     FILE_ACTION_RENAMED_OLD_NAME, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OVERLAPPED,
@@ -24,7 +29,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE, FILE_SHARE_DELETE, FILE_SHARE_READ,
     FILE_SHARE_WRITE, OPEN_EXISTING,
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{ResetEvent, WaitForMultipleObjects, INFINITE};
 
 const MAX_CACHE_CONTENT_BYTES: usize = 64 * 1024 * 1024;
@@ -598,7 +605,7 @@ static WORKSPACE_CACHE: OnceLock<WorkspaceCache> = OnceLock::new();
 
 pub fn global() -> &'static WorkspaceCache {
     WORKSPACE_CACHE.get_or_init(|| {
-        let disabled = std::env::var("FASTSH_NO_CACHE")
+        let disabled = std::env::var("NITROSH_NO_CACHE")
             .ok()
             .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
             .unwrap_or(false);
@@ -647,7 +654,12 @@ fn lru_key_into(p: &Path, buf: &mut String) {
             buf.push('\\');
         }
         first = false;
-        buf.extend(seg.chars().map(|c| c.to_ascii_lowercase()));
+        // NTFS is case-insensitive; POSIX filesystems may not be, so keep case there.
+        if cfg!(windows) {
+            buf.extend(seg.chars().map(|c| c.to_ascii_lowercase()));
+        } else {
+            buf.push_str(seg);
+        }
     }
     if prefix.is_empty() && buf.len() == 2 && buf.as_bytes()[1] == b':' {
         buf.push('\\');
@@ -658,6 +670,12 @@ fn with_lru_key<T>(p: &Path, f: impl FnOnce(&str) -> T) -> T {
     LRU_KEY_SCRATCH.with(|c| { let mut b = c.borrow_mut(); lru_key_into(p, &mut b); f(&b) })
 }
 
+#[cfg(not(windows))]
+fn clean_win_path(p: &Path) -> PathBuf {
+    p.to_path_buf()
+}
+
+#[cfg(windows)]
 fn clean_win_path(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(unc) = s.strip_prefix(r"\\?\UNC\") {
@@ -734,16 +752,33 @@ fn canonical_key(p: &Path) -> PathBuf {
     clean_win_path(&normalized)
 }
 
+/// NTFS reparse point (junction, symlink, cloud placeholder). Unix has no equivalent beyond
+/// symlinks, which callers already check via `file_type().is_symlink()`.
+#[cfg(windows)]
+fn is_reparse_point(m: &fs::Metadata) -> bool {
+    (m.file_attributes() & 0x0400) != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_m: &fs::Metadata) -> bool {
+    false
+}
+
 fn is_symlink_or_reparse(p: &Path) -> bool {
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
     match fs::symlink_metadata(p) {
         Ok(m) => {
-            m.file_type().is_symlink() || (m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+            m.file_type().is_symlink() || is_reparse_point(&m)
         }
         Err(_) => false,
     }
 }
 
+#[cfg(not(windows))]
+fn paths_ci_prefix(candidate: &Path, root: &Path) -> bool {
+    candidate.starts_with(root)
+}
+
+#[cfg(windows)]
 fn paths_ci_prefix(candidate: &Path, root: &Path) -> bool {
     let c = candidate.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
     let r = root
@@ -1137,7 +1172,11 @@ impl WorkspaceCache {
 
         for e in &mut entries {
             if !e.rel_path.is_empty() && e.rel_path != "." && !e.rel_path.starts_with("..") {
-                e.abs_path = canon_root.join(e.rel_path.replace('/', "\\"));
+                e.abs_path = if cfg!(windows) {
+                    canon_root.join(e.rel_path.replace('/', "\\"))
+                } else {
+                    canon_root.join(&e.rel_path)
+                };
             }
         }
 
@@ -1354,7 +1393,7 @@ impl WorkspaceCache {
                 // Unwatched entry (watcher_id == 0): never serve unchecked; verify disk metadata outside lock.
                 let meta = fs::symlink_metadata(&canon).ok()?;
                 if meta.file_type().is_symlink()
-                    || (meta.file_attributes() & 0x0400) != 0
+                    || is_reparse_point(&meta)
                     || !meta.is_file()
                 {
                     return None;
@@ -1382,7 +1421,7 @@ impl WorkspaceCache {
         }
         let raw_meta = fs::symlink_metadata(path)?;
         let raw_is_link = raw_meta.file_type().is_symlink()
-            || (raw_meta.file_attributes() & 0x0400) != 0;
+            || is_reparse_point(&raw_meta);
         if !raw_is_link && raw_meta.is_file() {
             let (raw_size, raw_mtime_ns) = metadata_sig(&raw_meta);
             if raw_size <= MAX_SINGLE_CACHED_FILE_BYTES as u64 {
@@ -1405,7 +1444,7 @@ impl WorkspaceCache {
         } else {
             let canon_meta = fs::symlink_metadata(&canon)?;
             if canon_meta.file_type().is_symlink()
-                || (canon_meta.file_attributes() & 0x0400) != 0
+                || is_reparse_point(&canon_meta)
             {
                 return fs::read(&canon).map(Arc::new);
             }
@@ -1723,7 +1762,7 @@ impl WorkspaceCache {
         watchers_snap: &[(String, String, Arc<DirWatcher>, u64, u64)],
     ) -> Option<(usize, String, Arc<DirWatcher>, u64, u64)> {
         let raw_meta = fs::symlink_metadata(p).ok()?;
-        if raw_meta.file_type().is_symlink() || (raw_meta.file_attributes() & 0x0400) != 0 {
+        if raw_meta.file_type().is_symlink() || is_reparse_point(&raw_meta) {
             return None;
         }
         let canon = canonical_key(p);
@@ -1733,7 +1772,7 @@ impl WorkspaceCache {
             fs::symlink_metadata(&canon).ok()?
         };
         if meta.file_type().is_symlink()
-            || (meta.file_attributes() & 0x0400) != 0
+            || is_reparse_point(&meta)
             || !meta.is_file()
             || metadata_sig(&meta) != (size, mtime_ns)
         {
@@ -2106,6 +2145,7 @@ impl Drop for WatcherExitGuard {
     }
 }
 
+#[cfg(windows)]
 struct OverlappedIoGuard<'a> {
     dir: HANDLE,
     ov: Box<OVERLAPPED>,
@@ -2113,6 +2153,7 @@ struct OverlappedIoGuard<'a> {
     pending: bool,
 }
 
+#[cfg(windows)]
 impl<'a> OverlappedIoGuard<'a> {
     fn new(dir: HANDLE, event: HANDLE, buf: &'a mut [u32]) -> Self {
         let mut ov: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
@@ -2133,6 +2174,7 @@ impl<'a> OverlappedIoGuard<'a> {
     }
 }
 
+#[cfg(windows)]
 impl Drop for OverlappedIoGuard<'_> {
     fn drop(&mut self) {
         if self.pending {
@@ -2146,6 +2188,7 @@ impl Drop for OverlappedIoGuard<'_> {
     }
 }
 
+#[cfg(windows)]
 fn spawn_dir_watcher(
     root: PathBuf,
     contents: Arc<[ContentShard; CACHE_SHARD_COUNT]>,
@@ -2413,13 +2456,208 @@ fn spawn_dir_watcher(
     })
 }
 
+/// macOS / Linux watcher: FSEvents (macOS) or inotify (Linux) via the `notify` crate, with the
+/// same epoch / invalidation contract as the Windows `ReadDirectoryChangesW` watcher. Cached file
+/// reads are additionally validated by `(size, mtime)` so FSEvents coalescing latency can never
+/// serve stale bytes.
+#[cfg(not(windows))]
+fn spawn_dir_watcher(
+    root: PathBuf,
+    contents: Arc<[ContentShard; CACHE_SHARD_COUNT]>,
+) -> Arc<DirWatcher> {
+    use notify::event::{EventKind, MetadataKind, ModifyKind};
+    use notify::{RecursiveMode, Watcher};
+
+    let id = NEXT_WATCHER_ID.fetch_add(1, Ordering::Relaxed);
+    let active = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let tree_epoch = Arc::new(AtomicU64::new(1));
+    let reset_epoch = Arc::new(AtomicU64::new(1));
+    let mutation_seq = Arc::new(AtomicU64::new(1));
+    let settled_seq = Arc::new(AtomicU64::new(1));
+
+    let inactive = |active, stop, tree_epoch, reset_epoch, mutation_seq, settled_seq| {
+        Arc::new(DirWatcher {
+            id,
+            active,
+            stop,
+            tree_epoch,
+            reset_epoch,
+            mutation_seq,
+            settled_seq,
+            stop_event: None,
+            thread_handle: Mutex::new(None),
+        })
+    };
+
+    let Ok(stop_evt) = create_manual_reset_event() else {
+        return inactive(active, stop, tree_epoch, reset_epoch, mutation_seq, settled_seq);
+    };
+    let stop_event = Arc::new(stop_evt);
+
+    let (tx, rx) = mpsc::channel::<notify::Result<notify::Event>>();
+    let mut watcher = match notify::recommended_watcher(move |res| {
+        let _ = tx.send(res);
+    }) {
+        Ok(w) => w,
+        Err(_) => return inactive(active, stop, tree_epoch, reset_epoch, mutation_seq, settled_seq),
+    };
+    if watcher.watch(&root, RecursiveMode::Recursive).is_err() {
+        return inactive(active, stop, tree_epoch, reset_epoch, mutation_seq, settled_seq);
+    }
+    active.store(true, Ordering::Release);
+
+    let active_t = active.clone();
+    let stop_t = stop.clone();
+    let tree_ep_t = tree_epoch.clone();
+    let reset_ep_t = reset_epoch.clone();
+    let mut_seq_t = mutation_seq.clone();
+    let settled_seq_t = settled_seq.clone();
+    let root_t = root.clone();
+    let root_canon = fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+
+    let join_handle = thread::spawn(move || {
+        let _watcher = watcher; // keep the OS watch alive for the thread's lifetime
+        let _exit_guard = WatcherExitGuard {
+            active: active_t,
+            reset_ep: reset_ep_t.clone(),
+            mut_seq: mut_seq_t.clone(),
+            settled_seq: settled_seq_t.clone(),
+            tree_ep: tree_ep_t.clone(),
+            root: root_t.clone(),
+            contents: Arc::clone(&contents),
+        };
+        let full_reset = || {
+            tree_ep_t.fetch_add(1, Ordering::AcqRel);
+            reset_ep_t.fetch_add(1, Ordering::AcqRel);
+            mut_seq_t.fetch_add(1, Ordering::AcqRel);
+            remove_content_under_shards(&contents, &lru_key(&root_t));
+            settled_seq_t.fetch_add(1, Ordering::AcqRel);
+        };
+
+        while !stop_t.load(Ordering::Acquire) {
+            let first = match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(ev) => ev,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            };
+            // Coalesce everything already queued into one invalidation batch.
+            let mut batch = vec![first];
+            while let Ok(ev) = rx.try_recv() {
+                batch.push(ev);
+            }
+            if stop_t.load(Ordering::Acquire) {
+                break;
+            }
+
+            let mut structural_change = false;
+            let mut needs_reset = false;
+            let mut modified_keys: Vec<String> = Vec::new();
+            let mut prefix_keys: Vec<String> = Vec::new();
+            for ev in batch {
+                let Ok(ev) = ev else {
+                    needs_reset = true;
+                    continue;
+                };
+                if ev.need_rescan() || ev.paths.is_empty() {
+                    needs_reset = true;
+                    continue;
+                }
+                let content_only = matches!(
+                    ev.kind,
+                    EventKind::Modify(ModifyKind::Data(_))
+                        | EventKind::Modify(ModifyKind::Metadata(_))
+                        | EventKind::Access(_)
+                );
+                // Reads and xattr-only changes (Spotlight, quarantine, Finder tags) never
+                // change file bytes or directory structure.
+                if matches!(
+                    ev.kind,
+                    EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(MetadataKind::Extended))
+                ) {
+                    continue;
+                }
+                // Events naming the watched root itself: FSEvents replays its creation /
+                // metadata history for a freshly created root. Only its removal matters.
+                if ev.paths.iter().all(|p| p == &root_canon || p == &root_t) {
+                    if matches!(ev.kind, EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))) {
+                        needs_reset = true;
+                    }
+                    continue;
+                }
+                let removed = matches!(
+                    ev.kind,
+                    EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                );
+                for p in &ev.paths {
+                    // Re-express the event path under the root spelling the cache uses.
+                    let full = match p.strip_prefix(&root_canon) {
+                        Ok(rel) => root_t.join(rel),
+                        Err(_) => p.clone(),
+                    };
+                    let raw_key = lru_key(&full);
+                    let canon_key = if removed {
+                        None
+                    } else {
+                        let ck = lru_key(&canonical_key(&full));
+                        (ck != raw_key).then_some(ck)
+                    };
+                    let target = if content_only {
+                        &mut modified_keys
+                    } else {
+                        &mut prefix_keys
+                    };
+                    target.push(raw_key);
+                    if let Some(ck) = canon_key {
+                        target.push(ck);
+                    }
+                    let lower = p.to_string_lossy().to_ascii_lowercase();
+                    if !content_only || lower.ends_with(".gitignore") || lower.ends_with(".ignore") {
+                        structural_change = true;
+                    }
+                }
+            }
+
+            if needs_reset {
+                full_reset();
+                continue;
+            }
+            if modified_keys.is_empty() && prefix_keys.is_empty() {
+                continue;
+            }
+            mut_seq_t.fetch_add(1, Ordering::AcqRel);
+            if structural_change {
+                tree_ep_t.fetch_add(1, Ordering::AcqRel);
+            }
+            modified_keys.sort();
+            modified_keys.dedup();
+            prefix_keys.sort();
+            prefix_keys.dedup();
+            apply_invalidation_batch_shards(&contents, &modified_keys, &prefix_keys);
+            settled_seq_t.fetch_add(1, Ordering::AcqRel);
+        }
+    });
+
+    Arc::new(DirWatcher {
+        id,
+        active,
+        stop,
+        tree_epoch,
+        reset_epoch,
+        mutation_seq,
+        settled_seq,
+        stop_event: Some(stop_event),
+        thread_handle: Mutex::new(Some(join_handle)),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn cache_invalidates_synchronously_and_via_watcher() {
-        let base = std::env::temp_dir().join(format!("fastsh_wcache_test_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_wcache_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let file = base.join("sample.txt");
@@ -2438,6 +2676,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn lru_key_normalizes_unc_and_lru_evicts_old_entries() {
         assert_eq!(
@@ -2445,12 +2684,12 @@ mod tests {
             r"\\server\share\repo\file.rs"
         );
         assert_eq!(
-            lru_key(Path::new(r"\\?\F:\Repos\Fastsh\SRC\Main.rs")),
-            r"f:\repos\fastsh\src\main.rs"
+            lru_key(Path::new(r"\\?\F:\Repos\Nitrosh\SRC\Main.rs")),
+            r"f:\repos\nitrosh\src\main.rs"
         );
         assert_eq!(
-            lru_key(Path::new(r"F:\Repos\Fastsh\.\SRC\Main.rs")),
-            r"f:\repos\fastsh\src\main.rs"
+            lru_key(Path::new(r"F:\Repos\Nitrosh\.\SRC\Main.rs")),
+            r"f:\repos\nitrosh\src\main.rs"
         );
         assert_eq!(lru_key(Path::new(r"C:\")), r"c:\");
 
@@ -2464,7 +2703,7 @@ mod tests {
 
     #[test]
     fn stale_walk_epoch_rejects_outdated_tree_snapshot() {
-        let base = std::env::temp_dir().join(format!("fastsh_wcache_epoch_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_wcache_epoch_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let f = base.join("a.txt");
@@ -2499,7 +2738,7 @@ mod tests {
 
     #[test]
     fn directory_delete_and_rename_evict_cached_children() {
-        let base = std::env::temp_dir().join(format!("fastsh_wcache_dir_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_wcache_dir_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let sub = base.join("nested");
         fs::create_dir_all(&sub).unwrap();
@@ -2531,7 +2770,7 @@ mod tests {
 
     #[test]
     fn get_unchecked_never_serves_unwatched_and_cat_edit_rg_never_serves_stale() {
-        let base = std::env::temp_dir().join(format!("fastsh_wcache_catedit_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_wcache_catedit_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let file = base.join("note.txt");
@@ -2559,7 +2798,7 @@ mod tests {
 
     #[test]
     fn content_epoch_rejects_stale_batch_and_clock_lru_evicts_cold_before_hot() {
-        let base = std::env::temp_dir().join(format!("fastsh_wcache_epbatch_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_wcache_epbatch_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let file = base.join("data.txt");
@@ -2608,9 +2847,11 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn canonical_key_resolves_post_unlink_and_junctions_skip_unchecked_cache() {
-        let base = std::env::temp_dir().join(format!("fastsh_wcache_junc_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_wcache_junc_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let real_dir = base.join("real");
         let outside_dir = base.join("outside");
@@ -2727,7 +2968,7 @@ mod tests {
         assert_eq!(lru.total_bytes, 0);
 
         // 2. Live cache eviction across read_file_verified & read_file_for_watched_walk
-        let base = std::env::temp_dir().join(format!("fastsh_wcache_grow_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_wcache_grow_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let cache = WorkspaceCache::with_capacity(true, MAX_CACHE_CONTENT_BYTES);
@@ -2810,7 +3051,7 @@ mod tests {
     #[test]
     fn sharded_cache_handles_16_thread_concurrent_access() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_wcache_concurrent_{}",
+            "nitrosh_wcache_concurrent_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -2911,7 +3152,7 @@ mod tests {
         assert!(!is_binary_sample(b"plain utf8 text\n"));
 
         let base = std::env::temp_dir().join(format!(
-            "fastsh_wcache_bincache_{}",
+            "nitrosh_wcache_bincache_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -2979,7 +3220,7 @@ mod tests {
     #[test]
     fn singleflight_get_or_lead_tree_coalesces_waiters_and_respects_abort() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_wcache_singleflight_{}",
+            "nitrosh_wcache_singleflight_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -3040,7 +3281,7 @@ mod tests {
     #[test]
     fn oversized_file_reads_full_content_without_caching() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_wcache_oversized_{}",
+            "nitrosh_wcache_oversized_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -3074,9 +3315,11 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn raw_probe_watched_hit_and_fallback_semantics() {
-        let raw = std::env::temp_dir().join(format!("fastsh_wcache_rawprobe_{}", std::process::id()));
+        let raw = std::env::temp_dir().join(format!("nitrosh_wcache_rawprobe_{}", std::process::id()));
         let _ = fs::remove_dir_all(&raw);
         for d in ["sub", "real", "outside"] {
             fs::create_dir_all(raw.join(d)).unwrap();
@@ -3158,7 +3401,7 @@ mod tests {
     #[test]
     fn watched_walk_fast_batch_inserts_and_rejects_stale_epoch() {
         let raw = std::env::temp_dir().join(format!(
-            "fastsh_wcache_walk_fast_{}",
+            "nitrosh_wcache_walk_fast_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&raw);
@@ -3217,7 +3460,7 @@ mod tests {
     #[test]
     fn read_file_verified_fast_paths_watched_and_unwatched_and_detects_mutations() {
         let raw = std::env::temp_dir().join(format!(
-            "fastsh_wcache_rfv_fast_{}",
+            "nitrosh_wcache_rfv_fast_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&raw);
@@ -3278,7 +3521,7 @@ mod tests {
     #[test]
     fn single_file_edit_preserves_zero_syscall_hits_for_sibling_files() {
         let raw_base = std::env::temp_dir().join(format!(
-            "fastsh_cache_sibling_hit_{}_{}",
+            "nitrosh_cache_sibling_hit_{}_{}",
             std::process::id(),
             NEXT_WATCHER_ID.fetch_add(1, Ordering::Relaxed)
         ));
@@ -3289,6 +3532,10 @@ mod tests {
         let f_b = base.join("b.txt");
         fs::write(&f_a, "alpha_v1\n").unwrap();
         fs::write(&f_b, "beta_v1\n").unwrap();
+        // FSEvents replays changes made just before a stream starts; let the creation history
+        // age out so it isn't delivered after the reads below (over-invalidation is safe anyway).
+        #[cfg(target_os = "macos")]
+        thread::sleep(Duration::from_millis(1500));
 
         let cache = WorkspaceCache::with_capacity(true, MAX_CACHE_CONTENT_BYTES);
         let (dw, _) = cache.begin_watched_walk(&base).unwrap();

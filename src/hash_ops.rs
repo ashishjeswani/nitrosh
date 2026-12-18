@@ -1,16 +1,18 @@
-//! Native Windows CNG (`bcrypt.dll`) cryptographic hashing built-ins
+//! Native cryptographic hashing built-ins (Windows CNG `bcrypt.dll`; RustCrypto on macOS/Linux)
 //! (`md5sum`, `sha1sum`, `sha256sum`, `sha384sum`, `sha512sum`) and shared
-//! SHA-256 verification helper for `fastsh update`.
+//! SHA-256 verification helper for `nitrosh update`.
 
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
+#[cfg(windows)]
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use deno_task_shell::{ExecuteResult, ShellCommand, ShellCommandContext, ShellPipeReader};
 use futures::future::LocalBoxFuture;
 use futures::FutureExt;
+#[cfg(windows)]
 use windows_sys::Win32::Security::Cryptography::{
     BCryptCloseAlgorithmProvider, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash,
     BCryptHashData, BCryptOpenAlgorithmProvider, BCRYPT_ALG_HANDLE, BCRYPT_HASH_HANDLE,
@@ -88,6 +90,7 @@ impl HashAlgo {
         }
     }
 
+    #[cfg(windows)]
     fn bcrypt_id(self) -> windows_sys::core::PCWSTR {
         match self {
             Self::Md5 => BCRYPT_MD5_ALGORITHM,
@@ -99,87 +102,155 @@ impl HashAlgo {
     }
 }
 
-struct AlgHandle(BCRYPT_ALG_HANDLE);
+#[cfg(windows)]
+mod cng {
+    use super::*;
 
-impl AlgHandle {
-    fn open(algo: HashAlgo) -> io::Result<Self> {
-        let mut h: BCRYPT_ALG_HANDLE = null_mut();
-        let status = unsafe { BCryptOpenAlgorithmProvider(&mut h, algo.bcrypt_id(), null(), 0) };
-        if status < 0 || h.is_null() {
-            return Err(io::Error::other(format!(
-                "BCryptOpenAlgorithmProvider({}) failed (NTSTATUS 0x{:08x})",
-                algo.bsd_tag(),
-                status as u32
-            )));
-        }
-        Ok(Self(h))
-    }
-}
+    pub(super) struct AlgHandle(BCRYPT_ALG_HANDLE);
 
-impl Drop for AlgHandle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                BCryptCloseAlgorithmProvider(self.0, 0);
-            }
-        }
-    }
-}
-
-struct HashHandle(BCRYPT_HASH_HANDLE);
-
-impl HashHandle {
-    fn create(alg: &AlgHandle) -> io::Result<Self> {
-        let mut h: BCRYPT_HASH_HANDLE = null_mut();
-        let status = unsafe { BCryptCreateHash(alg.0, &mut h, null_mut(), 0, null(), 0, 0) };
-        if status < 0 || h.is_null() {
-            return Err(io::Error::other(format!(
-                "BCryptCreateHash failed (NTSTATUS 0x{:08x})",
-                status as u32
-            )));
-        }
-        Ok(Self(h))
-    }
-
-    fn update(&mut self, data: &[u8]) -> io::Result<()> {
-        if data.is_empty() {
-            return Ok(());
-        }
-        for chunk in data.chunks(u32::MAX as usize) {
-            let status = unsafe { BCryptHashData(self.0, chunk.as_ptr(), chunk.len() as u32, 0) };
-            if status < 0 {
+    impl AlgHandle {
+        pub(super) fn open(algo: HashAlgo) -> io::Result<Self> {
+            let mut h: BCRYPT_ALG_HANDLE = null_mut();
+            let status = unsafe { BCryptOpenAlgorithmProvider(&mut h, algo.bcrypt_id(), null(), 0) };
+            if status < 0 || h.is_null() {
                 return Err(io::Error::other(format!(
-                    "BCryptHashData failed (NTSTATUS 0x{:08x})",
+                    "BCryptOpenAlgorithmProvider({}) failed (NTSTATUS 0x{:08x})",
+                    algo.bsd_tag(),
                     status as u32
                 )));
             }
+            Ok(Self(h))
         }
-        Ok(())
     }
 
-    fn finish(self, digest_len: usize) -> io::Result<String> {
-        let mut out = [0u8; MAX_DIGEST_BYTES];
-        let slice = &mut out[..digest_len];
-        let status = unsafe { BCryptFinishHash(self.0, slice.as_mut_ptr(), digest_len as u32, 0) };
-        if status < 0 {
-            return Err(io::Error::other(format!(
-                "BCryptFinishHash failed (NTSTATUS 0x{:08x})",
-                status as u32
-            )));
+    impl Drop for AlgHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    BCryptCloseAlgorithmProvider(self.0, 0);
+                }
+            }
         }
-        Ok(encode_hex_lower(slice))
     }
-}
 
-impl Drop for HashHandle {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                BCryptDestroyHash(self.0);
+    pub(super) struct HashHandle(BCRYPT_HASH_HANDLE);
+
+    impl HashHandle {
+        pub(super) fn create(alg: &AlgHandle) -> io::Result<Self> {
+            let mut h: BCRYPT_HASH_HANDLE = null_mut();
+            let status = unsafe { BCryptCreateHash(alg.0, &mut h, null_mut(), 0, null(), 0, 0) };
+            if status < 0 || h.is_null() {
+                return Err(io::Error::other(format!(
+                    "BCryptCreateHash failed (NTSTATUS 0x{:08x})",
+                    status as u32
+                )));
+            }
+            Ok(Self(h))
+        }
+
+        pub(super) fn update(&mut self, data: &[u8]) -> io::Result<()> {
+            if data.is_empty() {
+                return Ok(());
+            }
+            for chunk in data.chunks(u32::MAX as usize) {
+                let status = unsafe { BCryptHashData(self.0, chunk.as_ptr(), chunk.len() as u32, 0) };
+                if status < 0 {
+                    return Err(io::Error::other(format!(
+                        "BCryptHashData failed (NTSTATUS 0x{:08x})",
+                        status as u32
+                    )));
+                }
+            }
+            Ok(())
+        }
+
+        pub(super) fn finish(self, digest_len: usize) -> io::Result<String> {
+            let mut out = [0u8; MAX_DIGEST_BYTES];
+            let slice = &mut out[..digest_len];
+            let status = unsafe { BCryptFinishHash(self.0, slice.as_mut_ptr(), digest_len as u32, 0) };
+            if status < 0 {
+                return Err(io::Error::other(format!(
+                    "BCryptFinishHash failed (NTSTATUS 0x{:08x})",
+                    status as u32
+                )));
+            }
+            Ok(encode_hex_lower(slice))
+        }
+    }
+
+    impl Drop for HashHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    BCryptDestroyHash(self.0);
+                }
             }
         }
     }
 }
+#[cfg(windows)]
+use cng::{AlgHandle, HashHandle};
+
+/// Portable (macOS/Linux) hashing backend: pure-Rust RustCrypto digests with the
+/// same `AlgHandle` / `HashHandle` surface as the Windows CNG backend.
+#[cfg(not(windows))]
+mod portable {
+    use super::*;
+    use sha2::Digest;
+
+    pub(super) struct AlgHandle(HashAlgo);
+
+    impl AlgHandle {
+        pub(super) fn open(algo: HashAlgo) -> io::Result<Self> {
+            Ok(Self(algo))
+        }
+    }
+
+    pub(super) enum HashHandle {
+        Md5(md5::Md5),
+        Sha1(sha1::Sha1),
+        Sha256(sha2::Sha256),
+        Sha384(sha2::Sha384),
+        Sha512(sha2::Sha512),
+    }
+
+    impl HashHandle {
+        pub(super) fn create(alg: &AlgHandle) -> io::Result<Self> {
+            Ok(match alg.0 {
+                HashAlgo::Md5 => Self::Md5(md5::Md5::new()),
+                HashAlgo::Sha1 => Self::Sha1(sha1::Sha1::new()),
+                HashAlgo::Sha256 => Self::Sha256(sha2::Sha256::new()),
+                HashAlgo::Sha384 => Self::Sha384(sha2::Sha384::new()),
+                HashAlgo::Sha512 => Self::Sha512(sha2::Sha512::new()),
+            })
+        }
+
+        pub(super) fn update(&mut self, data: &[u8]) -> io::Result<()> {
+            match self {
+                Self::Md5(h) => h.update(data),
+                Self::Sha1(h) => h.update(data),
+                Self::Sha256(h) => h.update(data),
+                Self::Sha384(h) => h.update(data),
+                Self::Sha512(h) => h.update(data),
+            }
+            Ok(())
+        }
+
+        pub(super) fn finish(self, digest_len: usize) -> io::Result<String> {
+            let out: Vec<u8> = match self {
+                Self::Md5(h) => h.finalize().to_vec(),
+                Self::Sha1(h) => h.finalize().to_vec(),
+                Self::Sha256(h) => h.finalize().to_vec(),
+                Self::Sha384(h) => h.finalize().to_vec(),
+                Self::Sha512(h) => h.finalize().to_vec(),
+            };
+            debug_assert!(digest_len <= MAX_DIGEST_BYTES);
+            Ok(encode_hex_lower(&out[..digest_len.min(out.len())]))
+        }
+    }
+}
+#[cfg(not(windows))]
+use portable::{AlgHandle, HashHandle};
 
 fn encode_hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -739,8 +810,8 @@ mod tests {
 
     #[tokio::test]
     async fn hash_builtins_stdin_files_check_and_root_fence() {
-        let dir = std::env::temp_dir().join(format!("fastsh_hash_ops_{}", std::process::id()));
-        let outside = std::env::temp_dir().join(format!("fastsh_hash_outside_{}.txt", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_hash_ops_{}", std::process::id()));
+        let outside = std::env::temp_dir().join(format!("nitrosh_hash_outside_{}.txt", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("hello.bin"), b"abc\r\n\x00").unwrap();

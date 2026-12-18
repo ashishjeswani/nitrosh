@@ -1,13 +1,13 @@
 [package]
-name = "fastsh"
-version = "1.5.0"
+name = "nitrosh"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
-description = "Fast native Windows 10/11 command runner, web distiller, and MCP server"
-repository = "https://github.com/QwinkleTee/fastsh"
+description = "Fast in-process shell + MCP server for AI coding agents (Claude Code, Cursor, Codex...) on macOS, Linux and Windows"
+repository = "https://github.com/ashishjeswani/nitrosh"
 readme = "README.md"
-keywords = ["windows", "mcp", "shell", "cli", "ai"]
+keywords = ["macos", "mcp", "shell", "cli", "ai"]
 categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
@@ -32,6 +32,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "io-std", "io-util"] }
 which = "8"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+md-5 = "0.10"
+sha1 = "0.10"
+sha2 = "0.10"
+notify = "8"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -50,3 +59,7 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Linux release binaries bundle OpenSSL so they run on any glibc distro without libssl-dev.
+[target.'cfg(target_os = "linux")'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-vendored"] }

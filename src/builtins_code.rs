@@ -3971,9 +3971,10 @@ mod tests {
         assert!(parse_jq_expr("ltrimstr").is_err(), "ltrimstr requires an argument");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn jq_cli_interpolates_vars_reads_dev_null_and_labels_unsupported() {
-        let dir = std::env::temp_dir().join(format!("fastsh_jq_interp_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_jq_interp_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("rows.json"), "{\"id\":7}\n{\"id\":8}\n").unwrap();
@@ -4013,9 +4014,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn outline_and_slice_treat_dev_null_as_empty_and_markdown_uses_shared_fences() {
-        let dir = std::env::temp_dir().join(format!("fastsh_outline_devnull_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_outline_devnull_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(
@@ -4049,7 +4051,7 @@ mod tests {
 
     #[test]
     fn outline_max_lines_zero_and_slice_past_eof() {
-        let base = std::env::temp_dir().join(format!("fastsh_code_tests_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_code_tests_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let rs = base.join("m.rs");
@@ -4095,7 +4097,7 @@ mod tests {
 
     #[test]
     fn outline_match_filters_declarations_before_the_line_limit() {
-        let base = std::env::temp_dir().join(format!("fastsh_outline_match_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_outline_match_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let file = "path_only.rs";
@@ -4147,7 +4149,7 @@ mod tests {
 
     #[test]
     fn outline_strips_utf8_bom_on_line_one_and_jq_respects_abort() {
-        let base = std::env::temp_dir().join(format!("fastsh_code_bom_abort_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_code_bom_abort_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let rs = base.join("bom.rs");
@@ -4244,7 +4246,7 @@ mod tests {
         assert_eq!(jq_rcs.exit_code, 0, "stderr: {}", jq_rcs.stderr);
         assert_eq!(jq_rcs.stdout.trim(), "b");
 
-        let base = std::env::temp_dir().join(format!("fastsh_code_t2_flags_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_code_t2_flags_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let file = base.join("sample.rs");
@@ -4283,7 +4285,7 @@ mod tests {
 
     #[tokio::test]
     async fn outline_uses_workspace_walk_gitignore_hint_and_root_fence() {
-        let base = std::env::temp_dir().join(format!("fastsh_outline_walk_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_outline_walk_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let repo = base.join("repo");
         let outside = base.join("outside");
@@ -4491,7 +4493,7 @@ mod tests {
 
     #[tokio::test]
     async fn wave2_jq_order_group_flatten_and_outline_cs_java_kt_md_hints() {
-        let dir = std::env::temp_dir().join(format!("fastsh_wave2_code_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_wave2_code_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cwd_s = dir.to_string_lossy().to_string();
@@ -4634,9 +4636,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn jq_arg_and_argjson_variable_bindings_issue104() {
-        let dir = std::env::temp_dir().join(format!("fastsh_jq_args104_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_jq_args104_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cwd_s = dir.to_string_lossy().to_string();

@@ -1,0 +1,9 @@
+{
+  "name": "nitrosh",
+  "description": "Fast MCP shell for AI agents: zero-spawn built-ins, parallel run_batch, background sessions and compact web fetch. Never blocks the built-in Bash tool.",
+  "author": { "name": "Ashish Jeswani", "url": "https://github.com/ashishjeswani" },
+  "homepage": "https://github.com/ashishjeswani/nitrosh",
+  "repository": "https://github.com/ashishjeswani/nitrosh",
+  "license": "MIT",
+  "keywords": ["shell", "mcp", "performance", "search", "ripgrep"]
+}

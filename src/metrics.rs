@@ -89,7 +89,7 @@ pub struct MetricEvent {
     pub ext: Option<ExternalSummary>,
 }
 
-/// External invocations that a fastsh built-in can replace, keyed `"<external verb>:<built-in>"`
+/// External invocations that a nitrosh built-in can replace, keyed `"<external verb>:<built-in>"`
 /// (e.g. `"curl:fetch"`). Keys only ever hold allow-listed verbs and built-in names: never
 /// arguments, URLs or paths.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,7 +657,7 @@ pub fn metrics_enabled() -> bool {
         // The environment is fixed for the process lifetime (nothing calls
         // set_var), so read it once instead of on every recorded event.
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ENABLED.get_or_init(|| !crate::install::env_flag_enabled("FASTSH_NO_METRICS"))
+        *ENABLED.get_or_init(|| !crate::install::env_flag_enabled("NITROSH_NO_METRICS"))
     }
 }
 
@@ -676,7 +676,7 @@ pub fn metrics_path() -> PathBuf {
 }
 
 fn metrics_path_uncached() -> PathBuf {
-    if let Ok(p) = std::env::var("FASTSH_METRICS_PATH") {
+    if let Ok(p) = std::env::var("NITROSH_METRICS_PATH") {
         let trimmed = p.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
@@ -684,10 +684,34 @@ fn metrics_path_uncached() -> PathBuf {
     }
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
         if !local.trim().is_empty() {
-            return PathBuf::from(local).join("fastsh").join("metrics.jsonl");
+            return PathBuf::from(local).join("nitrosh").join("metrics.jsonl");
         }
     }
-    std::env::temp_dir().join("fastsh").join("metrics.jsonl")
+    if let Some(dir) = unix_user_dir(false) {
+        return dir.join("metrics.jsonl");
+    }
+    std::env::temp_dir().join("nitrosh").join("metrics.jsonl")
+}
+
+/// Persistent per-user nitrosh directory on macOS / Linux (`$TMPDIR` is purged by the OS):
+/// data -> `~/Library/Application Support/nitrosh` | `$XDG_DATA_HOME/nitrosh` (`~/.local/share`),
+/// cache -> `~/Library/Caches/nitrosh` | `$XDG_CACHE_HOME/nitrosh` (`~/.cache`).
+pub(crate) fn unix_user_dir(cache: bool) -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    let home = PathBuf::from(std::env::var_os("HOME").filter(|h| !h.is_empty())?);
+    let base = if cfg!(target_os = "macos") {
+        home.join("Library").join(if cache { "Caches" } else { "Application Support" })
+    } else {
+        let (var, fallback) = if cache {
+            ("XDG_CACHE_HOME", home.join(".cache"))
+        } else {
+            ("XDG_DATA_HOME", home.join(".local").join("share"))
+        };
+        std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or(fallback)
+    };
+    Some(base.join("nitrosh"))
 }
 
 pub fn record_event(event: &MetricEvent) {
@@ -792,7 +816,7 @@ impl MetricsWriter {
         if ch.tx.is_none() {
             let (tx, rx) = tokio::sync::mpsc::channel::<WriterCommand>(self.capacity);
             let Ok(handle) = thread::Builder::new()
-                .name("fastsh-metrics".to_string())
+                .name("nitrosh-metrics".to_string())
                 .spawn(move || run_writer_loop(rx))
             else {
                 self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -1614,7 +1638,7 @@ fn is_known_op_verb(verb: &str) -> bool {
         || matches!(
             verb,
             // Self & web
-            "fastsh"
+            "nitrosh"
                 | "curl"
                 | "wget"
             // Shell setup verbs & command wrappers (see `is_shell_preamble_op` / `is_command_wrapper`)
@@ -3881,12 +3905,12 @@ pub fn format_stats_cli(snap: &DashboardSnapshot) -> String {
         (None, None) => snap.window.to_string(),
     };
     out.push_str(&format!(
-        "fastsh stats ({window_label}) — MEASURED ledger + config check\n"
+        "nitrosh stats ({window_label}) — MEASURED ledger + config check\n"
     ));
     out.push_str("====================================================\n");
 
     if snap.filtered_events == 0 {
-        out.push_str("No recorded fastsh events yet in this window.\n");
+        out.push_str("No recorded nitrosh events yet in this window.\n");
         out.push_str(&format!("Ledger path: {}\n\n", metrics_path().display()));
     } else {
         let t = &snap.totals;
@@ -3914,12 +3938,12 @@ pub fn format_stats_cli(snap: &DashboardSnapshot) -> String {
         ));
         if t.reaped_helpers > 0 || t.spills > 0 || t.host_spill_risks > 0 || t.failed_jobs > 0 {
             out.push_str(&format!(
-                "Safety & Health [MEASURED]:  {} failed · {} reaped orphans · {} fastsh spills · {} oversized payloads\n",
+                "Safety & Health [MEASURED]:  {} failed · {} reaped orphans · {} nitrosh spills · {} oversized payloads\n",
                 t.failed_jobs, t.reaped_helpers, t.spills, t.host_spill_risks
             ));
         }
 
-        // Honest ESTIMATE line from the snapshot's canonical savings_estimate (matches `fastsh ui`)
+        // Honest ESTIMATE line from the snapshot's canonical savings_estimate (matches `nitrosh ui`)
         let cfg = &snap.savings_config;
         let est = &snap.savings_estimate;
         let est_mins = est.time_sec / 60.0;
@@ -4015,7 +4039,7 @@ mod tests {
             sent_bytes: 2_420,
             spilled: false,
         };
-        let ev = build_run_event("antigravity", "run", "fetch https://secret.example.com/private?token=abc", Some("C:\\my\\repos\\fastsh"), &out, &fmt);
+        let ev = build_run_event("antigravity", "run", "fetch https://secret.example.com/private?token=abc", Some("C:\\my\\repos\\nitrosh"), &out, &fmt);
         assert_eq!(ev.web_raw_b, 146_000);
         assert_eq!(ev.effective_raw_b, 146_000, "must not add web_raw_b + raw_bytes");
         assert_eq!(ev.sent_b, 2_420);
@@ -4070,7 +4094,7 @@ mod tests {
 
     #[test]
     fn reader_skips_torn_or_corrupt_jsonl_lines() {
-        let tmp = std::env::temp_dir().join(format!("fastsh-metrics-corrupt-{}.jsonl", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("nitrosh-metrics-corrupt-{}.jsonl", std::process::id()));
         let _ = fs::remove_file(&tmp);
 
         let out = mk_run_out("ok", false, 0, 0, 0);
@@ -4376,8 +4400,8 @@ mod tests {
             vec!["python"]
         );
         assert_eq!(
-            extract_primary_ops("& 'f:/repos/fastsh/target/release/fastsh.exe' ui"),
-            vec!["fastsh"]
+            extract_primary_ops("& 'f:/repos/nitrosh/target/release/nitrosh.exe' ui"),
+            vec!["nitrosh"]
         );
     }
 
@@ -4414,10 +4438,10 @@ mod tests {
         assert_eq!(sanitize_project_with_home(Some(r"C:\Users\OtherUser"), None), "~");
         assert_eq!(
             sanitize_project_with_home(
-                Some(r"C:\Users\AliceUser\repos\fastsh"),
+                Some(r"C:\Users\AliceUser\repos\nitrosh"),
                 Some(r"C:\Users\AliceUser")
             ),
-            "fastsh"
+            "nitrosh"
         );
     }
 
@@ -4673,7 +4697,7 @@ mod tests {
     #[test]
     fn metrics_writer_coalesces_and_persists_in_order_across_flush_and_shutdown() {
         let tmp = std::env::temp_dir().join(format!(
-            "fastsh-metrics-writer-order-{}.jsonl",
+            "nitrosh-metrics-writer-order-{}.jsonl",
             std::process::id()
         ));
         let _ = fs::remove_file(&tmp);
@@ -4723,7 +4747,7 @@ mod tests {
         drop(MetricsWriter::new());
 
         let tmp = std::env::temp_dir().join(format!(
-            "fastsh-metrics-writer-bounded-{}.jsonl",
+            "nitrosh-metrics-writer-bounded-{}.jsonl",
             std::process::id()
         ));
         let _ = fs::remove_file(&tmp);
@@ -4757,7 +4781,7 @@ mod tests {
 
     #[tokio::test]
     async fn metrics_writer_rotates_large_ledger_via_reverse_tail_preserving_newest_events() {
-        let dir = std::env::temp_dir().join(format!("fastsh-metrics-rotate-dir-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh-metrics-rotate-dir-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let tmp = dir.join("metrics.jsonl");
@@ -4773,7 +4797,7 @@ mod tests {
             "antigravity",
             "run",
             "rg -n foo src/",
-            Some(r"C:\r\fastsh"),
+            Some(r"C:\r\nitrosh"),
             &out,
             &fmt,
         );
@@ -4847,7 +4871,7 @@ mod tests {
     #[test]
     fn ledger_lock_times_out_promptly_when_contended_and_recovers_after_release() {
         let path = std::env::temp_dir().join(format!(
-            "fastsh-metrics-lock-timeout-{}.jsonl",
+            "nitrosh-metrics-lock-timeout-{}.jsonl",
             std::process::id()
         ));
         let lock_path = ledger_lock_path(&path);
@@ -5092,7 +5116,7 @@ mod tests {
     #[test]
     fn clear_alerts_hides_old_alerts_preserves_totals_and_surfaces_new_alerts() {
         let tmp = std::env::temp_dir().join(format!(
-            "fastsh-clear-alerts-{}-{}.jsonl",
+            "nitrosh-clear-alerts-{}-{}.jsonl",
             std::process::id(),
             now_unix_ms()
         ));
@@ -6101,7 +6125,7 @@ mod tests {
     #[test]
     fn windowed_ledger_snapshot_equals_full_read_snapshot() {
         let path = std::env::temp_dir().join(format!(
-            "fastsh-windowed-ledger-{}-{}.jsonl",
+            "nitrosh-windowed-ledger-{}-{}.jsonl",
             std::process::id(),
             now_unix_ms()
         ));

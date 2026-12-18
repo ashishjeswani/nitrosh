@@ -1798,7 +1798,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("fastsh_textops_{tag}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_textops_{tag}_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -1818,6 +1818,7 @@ mod tests {
         assert!(lines[3].eq_ignore_ascii_case("b") && lines[4].eq_ignore_ascii_case("b"));
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn diff_treats_dev_null_as_empty_operand() {
         let dir = temp_dir("diff_null");

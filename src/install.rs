@@ -335,12 +335,31 @@ impl HomePaths {
             .or_else(|| std::env::var_os("HOME"))
             .map(PathBuf::from)
             .ok_or_else(|| "cannot determine USERPROFILE".to_string())?;
-        let appdata = std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| user_profile.join("AppData").join("Roaming"));
-        let local_appdata = std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| user_profile.join("AppData").join("Local"));
+        // Per-user app data roots. Windows: %APPDATA% / %LOCALAPPDATA%. macOS: Claude Desktop
+        // and other GUI apps keep config in ~/Library/Application Support. Linux: XDG dirs.
+        #[cfg(windows)]
+        let (appdata, local_appdata) = (
+            std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| user_profile.join("AppData").join("Roaming")),
+            std::env::var_os("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| user_profile.join("AppData").join("Local")),
+        );
+        #[cfg(target_os = "macos")]
+        let (appdata, local_appdata) = (
+            user_profile.join("Library").join("Application Support"),
+            user_profile.join(".local").join("share"),
+        );
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let (appdata, local_appdata) = (
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| user_profile.join(".config")),
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| user_profile.join(".local").join("share")),
+        );
         let xdg_config = std::env::var("XDG_CONFIG_HOME")
             .ok()
             .and_then(|v| expand_tilde_env(&v, &user_profile))
@@ -648,34 +667,38 @@ fn detect_targets_with_opts(homes: &HomePaths, honor_pinned_profile: bool) -> Ve
 
 /// CLI fallback guidance shared by Antigravity rules, skill, and hook denials. It never names a
 /// fixed install directory: `--no-copy` / `--binary` / Scoop / winget installs live elsewhere.
-const FASTSH_CLI_FALLBACK: &str = "run `fastsh run \"<cmd>\"` or `fastsh batch --cwd \"<dir>\" \"<cmd1>\" \"<cmd2>\"` (supports `--stdin`). If fastsh is off PATH, use the executable path in the fastsh MCP configuration";
+const NITROSH_CLI_FALLBACK: &str = "run `nitrosh run \"<cmd>\"` or `nitrosh batch --cwd \"<dir>\" \"<cmd1>\" \"<cmd2>\"` (supports `--stdin`). If nitrosh is off PATH, use the executable path in the nitrosh MCP configuration";
 
 /// Antigravity tool guidance that works whether or not the host honors `tools.*.eager`:
-/// eager hosts list `mcp_fastsh_*`, others (and MCP-enabled subagents) reach the same tools
+/// eager hosts list `mcp_nitrosh_*`, others (and MCP-enabled subagents) reach the same tools
 /// through `call_mcp_tool`, so neither form points at a nonexistent tool name.
-const ANTIGRAVITY_TOOL_ROUTE: &str = "call `mcp_fastsh_run`, `mcp_fastsh_run_batch`, or `mcp_fastsh_session` when they are listed; otherwise use `call_mcp_tool` with `ServerName: \"fastsh\"` and `ToolName: \"run\" | \"run_batch\" | \"session\"`";
+const ANTIGRAVITY_TOOL_ROUTE: &str = "call `mcp_nitrosh_run`, `mcp_nitrosh_run_batch`, or `mcp_nitrosh_session` when they are listed; otherwise use `call_mcp_tool` with `ServerName: \"nitrosh\"` and `ToolName: \"run\" | \"run_batch\" | \"session\"`";
 
 /// Header of the content Antigravity rules/workflows were rendered with; used to recognize the
-/// legacy `~/.gemini/antigravity/global_workflows/fastsh.md` as fastsh-owned before removing it.
-const RULE_CONTENT_HEADING: &str = "# fastsh Usage (Windows)";
+/// legacy `~/.gemini/antigravity/global_workflows/nitrosh.md` as nitrosh-owned before removing it.
+const RULE_CONTENT_HEADING: &str = if cfg!(windows) {
+    "# nitrosh Usage (Windows)"
+} else {
+    "# nitrosh Usage (macOS/Linux)"
+};
 
 fn render_antigravity_always_on_rule(always_on_frontmatter: bool, include_allow_shell: bool) -> String {
     let mut out = String::new();
     if always_on_frontmatter {
         out.push_str(
-            "---\ntrigger: always_on\ndescription: \"Route Windows shell, search, and web doc tasks to fastsh MCP.\"\n---\n\n",
+            "---\ntrigger: always_on\ndescription: \"Route Windows shell, search, and web doc tasks to nitrosh MCP.\"\n---\n\n",
         );
     }
     out.push_str(RULE_CONTENT_HEADING);
     out.push('\n');
     out.push_str(&format!(
-        "- Use fastsh MCP instead of `run_command` for local searches, file/log inspection, git/build/test runs, and web doc fetches: {ANTIGRAVITY_TOOL_ROUTE}.\n"
+        "- Use nitrosh MCP instead of `run_command` for local searches, file/log inspection, git/build/test runs, and web doc fetches: {ANTIGRAVITY_TOOL_ROUTE}.\n"
     ));
     out.push_str(
         "- Batch independent lookups in 1 `run_batch` call; pass `compact: true` or `max_output_bytes`, and narrow reads with `outline`/`slice`/`rg --counts`.\n",
     );
     out.push_str(&format!(
-        "- Subagents & `/swarm` workers: set `EnableMCPTools: true` (or `TypeName: \"self\"`) and use `call_mcp_tool` (`ServerName: \"fastsh\"`); without MCP tools, {FASTSH_CLI_FALLBACK}.\n"
+        "- Subagents & `/swarm` workers: set `EnableMCPTools: true` (or `TypeName: \"self\"`) and use `call_mcp_tool` (`ServerName: \"nitrosh\"`); without MCP tools, {NITROSH_CLI_FALLBACK}.\n"
     ));
     let allow_shell_note = if include_allow_shell {
         " with `# allow-shell`"
@@ -683,7 +706,7 @@ fn render_antigravity_always_on_rule(always_on_frontmatter: bool, include_allow_
         ""
     };
     out.push_str(&format!(
-        "- Subset POSIX parser (no loops or PowerShell cmdlets like `Get-ChildItem`; built-in `ls` omits `total` header lines): on `shell parse error` or `unsupported flag`, fall back to `run_command`{allow_shell_note} or `FASTSH_NO_BUILTIN=<tool>`.\n"
+        "- Subset POSIX parser (no loops or PowerShell cmdlets like `Get-ChildItem`; built-in `ls` omits `total` header lines): on `shell parse error` or `unsupported flag`, fall back to `run_command`{allow_shell_note} or `NITROSH_NO_BUILTIN=<tool>`.\n"
     ));
     if include_allow_shell {
         out.push_str(
@@ -691,7 +714,7 @@ fn render_antigravity_always_on_rule(always_on_frontmatter: bool, include_allow_
         );
     }
     out.push_str(
-        "- Use the `/fastsh` skill (`skills/fastsh/SKILL.md`) for built-ins, `run_batch` DAG jobs, 2-step `fetch` cache queries, and `session` workflows.\n",
+        "- Use the `/nitrosh` skill (`skills/nitrosh/SKILL.md`) for built-ins, `run_batch` DAG jobs, 2-step `fetch` cache queries, and `session` workflows.\n",
     );
     out
 }
@@ -699,13 +722,13 @@ fn render_antigravity_always_on_rule(always_on_frontmatter: bool, include_allow_
 /// `(run, run_batch, session)` tool names as a host surfaces them.
 fn rule_tool_names(naming: RuleNaming) -> (&'static str, &'static str, &'static str) {
     match naming {
-        RuleNaming::Antigravity => ("mcp_fastsh_run", "mcp_fastsh_run_batch", "mcp_fastsh_session"),
+        RuleNaming::Antigravity => ("mcp_nitrosh_run", "mcp_nitrosh_run_batch", "mcp_nitrosh_session"),
         RuleNaming::DoubleUnderscore => (
-            "mcp__fastsh__run",
-            "mcp__fastsh__run_batch",
-            "mcp__fastsh__session",
+            "mcp__nitrosh__run",
+            "mcp__nitrosh__run_batch",
+            "mcp__nitrosh__session",
         ),
-        RuleNaming::Omp => ("mcp__fastsh_run", "mcp__fastsh_run_batch", "mcp__fastsh_session"),
+        RuleNaming::Omp => ("mcp__nitrosh_run", "mcp__nitrosh_run_batch", "mcp__nitrosh_session"),
         RuleNaming::Plain => ("run", "run_batch", "session"),
     }
 }
@@ -715,9 +738,9 @@ fn render_skill_content(naming: RuleNaming, include_allow_shell: bool) -> String
     let antigravity = naming == RuleNaming::Antigravity;
     let mut out = String::new();
     out.push_str(
-        "---\nname: fastsh\ndescription: Windows command execution, built-in code/file search, DAG batching, 2-step web doc cache queries, and background sessions via fastsh MCP. Use for `/fastsh` or multi-step shell, search, and doc tasks.\n---\n\n",
+        "---\nname: nitrosh\ndescription: Windows command execution, built-in code/file search, DAG batching, 2-step web doc cache queries, and background sessions via nitrosh MCP. Use for `/nitrosh` or multi-step shell, search, and doc tasks.\n---\n\n",
     );
-    out.push_str("# fastsh Skill (Windows)\n\n");
+    out.push_str("# nitrosh Skill (Windows)\n\n");
     out.push_str("## MCP Tools\n");
     if antigravity {
         out.push_str(&format!("- Route: {ANTIGRAVITY_TOOL_ROUTE}. Arguments are identical either way.\n"));
@@ -753,12 +776,12 @@ fn render_skill_content(naming: RuleNaming, include_allow_shell: bool) -> String
     out.push_str("## Parser Limits & Fallback\n");
     if antigravity {
         out.push_str(&format!(
-            "- Subagents & `/swarm` workers: enable MCP via `define_subagent(..., EnableMCPTools: true)` or `TypeName: \"self\"`, and invoke `call_mcp_tool` (`ServerName: \"fastsh\"`). Without MCP tools, {FASTSH_CLI_FALLBACK}.\n"
+            "- Subagents & `/swarm` workers: enable MCP via `define_subagent(..., EnableMCPTools: true)` or `TypeName: \"self\"`, and invoke `call_mcp_tool` (`ServerName: \"nitrosh\"`). Without MCP tools, {NITROSH_CLI_FALLBACK}.\n"
         ));
     }
     let native = if antigravity { "`run_command`" } else { "the native shell" };
     out.push_str(&format!(
-        "- Subset POSIX parser (no `if`/`for`/`while`/`case` loops, shell functions, or PowerShell cmdlets like `Get-ChildItem`): use `{batch_tool}` (`cmds`) instead of loops. On `shell parse error` or `unsupported flag`, fall back to {native} or bypass a shadowed built-in with `FASTSH_NO_BUILTIN=<tool>`.\n"
+        "- Subset POSIX parser (no `if`/`for`/`while`/`case` loops, shell functions, or PowerShell cmdlets like `Get-ChildItem`): use `{batch_tool}` (`cmds`) instead of loops. On `shell parse error` or `unsupported flag`, fall back to {native} or bypass a shadowed built-in with `NITROSH_NO_BUILTIN=<tool>`.\n"
     ));
     if include_allow_shell {
         out.push_str(
@@ -779,26 +802,26 @@ fn render_rule_content(
     let mut out = String::new();
     if always_on_frontmatter {
         out.push_str(
-            "---\ntrigger: always_on\ndescription: \"Task-based Windows command, search, and web doc routing via fastsh MCP.\"\n---\n\n",
+            "---\ntrigger: always_on\ndescription: \"Task-based Windows command, search, and web doc routing via nitrosh MCP.\"\n---\n\n",
         );
     }
     let (tools_list, batch_name, session_name, native_list) = match naming {
         RuleNaming::Antigravity => unreachable!("rendered by render_antigravity_always_on_rule"),
         RuleNaming::DoubleUnderscore => (
-            "`mcp__fastsh__run`, `mcp__fastsh__run_batch`, `mcp__fastsh__session`",
-            "`mcp__fastsh__run_batch`",
-            "`mcp__fastsh__session(action=\"start\", wait_for=\"READY\"|\"port:3000\")`",
+            "`mcp__nitrosh__run`, `mcp__nitrosh__run_batch`, `mcp__nitrosh__session`",
+            "`mcp__nitrosh__run_batch`",
+            "`mcp__nitrosh__session(action=\"start\", wait_for=\"READY\"|\"port:3000\")`",
             "built-in `bash`/`powershell`/`pwsh`",
         ),
         RuleNaming::Omp => (
-            "`mcp__fastsh_run`, `mcp__fastsh_run_batch`, `mcp__fastsh_session`",
-            "`mcp__fastsh_run_batch`",
-            "`mcp__fastsh_session(action=\"start\", wait_for=\"READY\"|\"port:3000\")`",
+            "`mcp__nitrosh_run`, `mcp__nitrosh_run_batch`, `mcp__nitrosh_session`",
+            "`mcp__nitrosh_run_batch`",
+            "`mcp__nitrosh_session(action=\"start\", wait_for=\"READY\"|\"port:3000\")`",
             "the built-in `bash` tool",
         ),
         RuleNaming::Plain => (
             "`run`, `run_batch`, `session`",
-            "`fastsh/run_batch`",
+            "`nitrosh/run_batch`",
             "`session(action=\"start\", wait_for=\"READY\"|\"port:3000\")`",
             "PowerShell or Bash",
         ),
@@ -806,7 +829,7 @@ fn render_rule_content(
     out.push_str(RULE_CONTENT_HEADING);
     out.push('\n');
     out.push_str(&format!(
-        "- Use `fastsh` MCP ({tools_list}) instead of {native_list} for local code/file searches, log/JSON inspection, multi-step checks, git/build/test runs, and web fetches.\n"
+        "- Use `nitrosh` MCP ({tools_list}) instead of {native_list} for local code/file searches, log/JSON inspection, multi-step checks, git/build/test runs, and web fetches.\n"
     ));
     out.push_str(&format!(
         "- Batch independent lookups in 1 call with {batch_name} (`cwd` + `cmds: [...]`), or chain dependent steps via `jobs: [{{id, cmd, after: [\"prev\"]}}]` (`$OUT_prev` / `$FILE_prev`).\n"
@@ -824,7 +847,7 @@ fn render_rule_content(
         "- Background servers/REPLs: {session_name}, then `read`, `write`, `kill`.\n"
     ));
     out.push_str(&format!(
-        "- Subset POSIX parser (no `if`/`for`/`while`/`case` loops, shell functions, or PowerShell cmdlets like `Get-ChildItem`; built-in `ls` omits `total` header lines): use {batch_name} (`cmds`) instead of loops. If `fastsh` reports `shell parse error` or `unsupported flag`, fall back immediately to the native shell or bypass a shadowed built-in with `FASTSH_NO_BUILTIN=<tool>`.\n"
+        "- Subset POSIX parser (no `if`/`for`/`while`/`case` loops, shell functions, or PowerShell cmdlets like `Get-ChildItem`; built-in `ls` omits `total` header lines): use {batch_name} (`cmds`) instead of loops. If `nitrosh` reports `shell parse error` or `unsupported flag`, fall back immediately to the native shell or bypass a shadowed built-in with `NITROSH_NO_BUILTIN=<tool>`.\n"
     ));
     if include_allow_shell {
         out.push_str(
@@ -834,17 +857,17 @@ fn render_rule_content(
     out
 }
 
-const RULE_BLOCK_START: &str = "<!-- fastsh:start -->";
-const RULE_BLOCK_END: &str = "<!-- fastsh:end -->";
-const DSH_MCP_START: &str = "# fastsh:start";
-const DSH_MCP_END: &str = "# fastsh:end";
-const DSH_HOOK_START: &str = "# fastsh-hook:start";
-const DSH_HOOK_END: &str = "# fastsh-hook:end";
+const RULE_BLOCK_START: &str = "<!-- nitrosh:start -->";
+const RULE_BLOCK_END: &str = "<!-- nitrosh:end -->";
+const DSH_MCP_START: &str = "# nitrosh:start";
+const DSH_MCP_END: &str = "# nitrosh:end";
+const DSH_HOOK_START: &str = "# nitrosh-hook:start";
+const DSH_HOOK_END: &str = "# nitrosh-hook:end";
 
-const MANAGED_JS_MARKER: &str = "// Managed by fastsh";
+const MANAGED_JS_MARKER: &str = "// Managed by nitrosh";
 
-const DSH_GUARD_JS: &str = r#"// Managed by fastsh (`fastsh install --with-rules`). Remove with `fastsh uninstall`.
-export const name = 'fastsh-guard';
+const DSH_GUARD_JS: &str = r#"// Managed by nitrosh (`nitrosh install --with-rules`). Remove with `nitrosh uninstall`.
+export const name = 'nitrosh-guard';
 export const inject = ['tools'];
 
 function envFlagEnabled(name) {
@@ -854,10 +877,10 @@ function envFlagEnabled(name) {
 
 export function apply(ctx) {
   ctx.tools.guard((exec) => {
-    if (envFlagEnabled('FASTSH_DISABLE_HOOK')) return undefined;
+    if (envFlagEnabled('NITROSH_DISABLE_HOOK')) return undefined;
     const toolName = exec?.name;
     if (toolName !== 'bash' && toolName !== 'powershell' && toolName !== 'pwsh') return undefined;
-    if (!ctx.tools.get('mcp__fastsh__run', exec?.agent)) return undefined;
+    if (!ctx.tools.get('mcp__nitrosh__run', exec?.agent)) return undefined;
     const args = exec?.arguments && typeof exec.arguments === 'object' ? exec.arguments : {};
     if (args.run_in_background || args.runInBackground) return undefined;
     const cmd = String(args.command ?? args.cmd ?? '').trim();
@@ -865,20 +888,20 @@ export function apply(ctx) {
     const low = cmd.toLowerCase();
     if (
       low.includes('# allow-shell') ||
-      low.includes('fastsh_allow_shell') ||
-      low.includes('fastsh.exe') ||
-      low.includes('fastsh-windows') ||
-      low.includes('fastsh install') ||
-      low.includes('fastsh uninstall')
+      low.includes('nitrosh_allow_shell') ||
+      low.includes('nitrosh.exe') ||
+      low.includes('nitrosh-windows') ||
+      low.includes('nitrosh install') ||
+      low.includes('nitrosh uninstall')
     ) {
       return undefined;
     }
-    return 'Blocked by fastsh guard: use fastsh MCP (`mcp__fastsh__run`, `mcp__fastsh__run_batch`, or `mcp__fastsh__session`) instead of built-in `bash`/`powershell`/`pwsh`. Include `# allow-shell` (or set `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, host-only shell env, or fallback after `shell parse error`.';
+    return 'Blocked by nitrosh guard: use nitrosh MCP (`mcp__nitrosh__run`, `mcp__nitrosh__run_batch`, or `mcp__nitrosh__session`) instead of built-in `bash`/`powershell`/`pwsh`. Include `# allow-shell` (or set `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, host-only shell env, or fallback after `shell parse error`.';
   });
 }
 "#;
 
-const PI_GUARD_TS: &str = r##"// Managed by fastsh (`fastsh install --with-rules`). Remove with `fastsh uninstall`.
+const PI_GUARD_TS: &str = r##"// Managed by nitrosh (`nitrosh install --with-rules`). Remove with `nitrosh uninstall`.
 type PiApi = {
   on(event: "tool_call", handler: (event: { toolName?: string; input?: Record<string, unknown> }) => unknown): void;
   getActiveTools?: () => string[];
@@ -888,11 +911,11 @@ type PiApi = {
 const SHELL_TOOLS = ["bash", "powershell", "pwsh"];
 const ALLOW_TOKENS = [
   "# allow-shell",
-  "fastsh_allow_shell",
-  "fastsh.exe",
-  "fastsh-windows",
-  "fastsh install",
-  "fastsh uninstall",
+  "nitrosh_allow_shell",
+  "nitrosh.exe",
+  "nitrosh-windows",
+  "nitrosh install",
+  "nitrosh uninstall",
 ];
 
 function envFlagEnabled(name: string): boolean {
@@ -900,23 +923,23 @@ function envFlagEnabled(name: string): boolean {
   return Boolean(v && v !== "0" && v !== "false" && v !== "no" && v !== "off");
 }
 
-function fastshActive(pi: PiApi): boolean {
+function nitroshActive(pi: PiApi): boolean {
   try {
     if (typeof pi.getActiveTools === "function") {
-      return pi.getActiveTools().includes("mcp__fastsh__run");
+      return pi.getActiveTools().includes("mcp__nitrosh__run");
     }
     return typeof pi.getAllTools === "function"
-      && pi.getAllTools().some((tool) => tool.name === "mcp__fastsh__run");
+      && pi.getAllTools().some((tool) => tool.name === "mcp__nitrosh__run");
   } catch {
     return false;
   }
 }
 
-export default function fastshGuard(pi: PiApi) {
+export default function nitroshGuard(pi: PiApi) {
   pi.on("tool_call", (event) => {
     if (!event.toolName || !SHELL_TOOLS.includes(event.toolName)) return;
-    if (envFlagEnabled("FASTSH_DISABLE_HOOK")) return;
-    if (!fastshActive(pi)) return;
+    if (envFlagEnabled("NITROSH_DISABLE_HOOK")) return;
+    if (!nitroshActive(pi)) return;
     const input = event.input ?? {};
     if (input.run_in_background || input.runInBackground) return;
     const cmd = String(input.command ?? input.cmd ?? "").trim();
@@ -926,15 +949,15 @@ export default function fastshGuard(pi: PiApi) {
     return {
       block: true,
       reason:
-        "Blocked by fastsh guard: use fastsh MCP (`mcp__fastsh__run`, `mcp__fastsh__run_batch`, or `mcp__fastsh__session`) instead of built-in `bash`/`powershell`/`pwsh`. Include `# allow-shell` (or set `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, host-only shell env, or fallback after `shell parse error`.",
+        "Blocked by nitrosh guard: use nitrosh MCP (`mcp__nitrosh__run`, `mcp__nitrosh__run_batch`, or `mcp__nitrosh__session`) instead of built-in `bash`/`powershell`/`pwsh`. Include `# allow-shell` (or set `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, host-only shell env, or fallback after `shell parse error`.",
     };
   });
 }
 "##;
 
-const OMP_GUARD_TS: &str = r##"// Managed by fastsh (`fastsh install --with-rules`). Remove with `fastsh uninstall`.
-// Oh-My-Pi variant: OMP's MCP bridge names tools `mcp__fastsh_run` (single underscore), and its
-// built-in `bash` tool owns capabilities fastsh cannot express (pty sessions, managed services,
+const OMP_GUARD_TS: &str = r##"// Managed by nitrosh (`nitrosh install --with-rules`). Remove with `nitrosh uninstall`.
+// Oh-My-Pi variant: OMP's MCP bridge names tools `mcp__nitrosh_run` (single underscore), and its
+// built-in `bash` tool owns capabilities nitrosh cannot express (pty sessions, managed services,
 // notify subscriptions, internal `scheme://` paths) that must stay reachable.
 type OmpApi = {
   on(event: "tool_call", handler: (event: { toolName?: string; input?: Record<string, unknown> }) => unknown): void;
@@ -944,16 +967,16 @@ type OmpApi = {
 
 const SHELL_TOOLS = ["bash", "powershell", "pwsh"];
 // OMP mints MCP tool names as `mcp__<server>_<tool>`; accept any underscore run so both the OMP
-// form (`mcp__fastsh_run`) and the Pi-style legacy form (`mcp__fastsh__run`) match.
-const FASTSH_RUN_RE = /^mcp_+fastsh_+run$/;
+// form (`mcp__nitrosh_run`) and the Pi-style legacy form (`mcp__nitrosh__run`) match.
+const NITROSH_RUN_RE = /^mcp_+nitrosh_+run$/;
 const ALLOW_TOKENS = [
   "# allow-shell",
-  "fastsh_allow_shell",
-  "fastsh.exe",
-  "fastsh-windows",
-  "fastsh install",
-  "fastsh uninstall",
-  // OMP internal URL schemes resolved by the embedded shell; fastsh cannot serve these.
+  "nitrosh_allow_shell",
+  "nitrosh.exe",
+  "nitrosh-windows",
+  "nitrosh install",
+  "nitrosh uninstall",
+  // OMP internal URL schemes resolved by the embedded shell; nitrosh cannot serve these.
   "local://",
   "proc://",
   "skill://",
@@ -965,23 +988,23 @@ function envFlagEnabled(name: string): boolean {
   return Boolean(v && v !== "0" && v !== "false" && v !== "no" && v !== "off");
 }
 
-function fastshActive(omp: OmpApi): boolean {
+function nitroshActive(omp: OmpApi): boolean {
   try {
     if (typeof omp.getActiveTools === "function") {
-      return omp.getActiveTools().some((name) => FASTSH_RUN_RE.test(name));
+      return omp.getActiveTools().some((name) => NITROSH_RUN_RE.test(name));
     }
     return typeof omp.getAllTools === "function"
-      && omp.getAllTools().some((tool) => FASTSH_RUN_RE.test(tool.name));
+      && omp.getAllTools().some((tool) => NITROSH_RUN_RE.test(tool.name));
   } catch {
     return false;
   }
 }
 
-export default function fastshGuard(omp: OmpApi) {
+export default function nitroshGuard(omp: OmpApi) {
   omp.on("tool_call", (event) => {
     if (!event.toolName || !SHELL_TOOLS.includes(event.toolName)) return;
-    if (envFlagEnabled("FASTSH_DISABLE_HOOK")) return;
-    if (!fastshActive(omp)) return;
+    if (envFlagEnabled("NITROSH_DISABLE_HOOK")) return;
+    if (!nitroshActive(omp)) return;
     const input = event.input ?? {};
     if (input.run_in_background || input.runInBackground) return;
     if (input.pty === true) return;
@@ -1001,7 +1024,7 @@ export default function fastshGuard(omp: OmpApi) {
     return {
       block: true,
       reason:
-        "Blocked by fastsh guard: use fastsh MCP (`mcp__fastsh_run`, `mcp__fastsh_run_batch`, or `mcp__fastsh_session`) instead of the built-in `bash` tool. Include `# allow-shell` for shell loops/PowerShell cmdlets, interactive TTY sessions, long-running (>30s) tasks, fallback after `shell parse error`, or internal `scheme://` paths fastsh cannot handle.",
+        "Blocked by nitrosh guard: use nitrosh MCP (`mcp__nitrosh_run`, `mcp__nitrosh_run_batch`, or `mcp__nitrosh_session`) instead of the built-in `bash` tool. Include `# allow-shell` for shell loops/PowerShell cmdlets, interactive TTY sessions, long-running (>30s) tasks, fallback after `shell parse error`, or internal `scheme://` paths nitrosh cannot handle.",
     };
   });
 }
@@ -1009,11 +1032,11 @@ export default function fastshGuard(omp: OmpApi) {
 
 const NATIVE_SHELL_ALLOW_TOKENS: &[&str] = &[
     "# allow-shell",
-    "fastsh_allow_shell",
-    "fastsh.exe",
-    "fastsh-windows",
-    "fastsh install",
-    "fastsh uninstall",
+    "nitrosh_allow_shell",
+    "nitrosh.exe",
+    "nitrosh-windows",
+    "nitrosh install",
+    "nitrosh uninstall",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1051,15 +1074,15 @@ fn deny_json(host: HookHost) -> String {
         HookHost::Antigravity => serde_json::to_string(&json!({
             "decision": "deny",
             "reason": format!(
-                "Blocked by fastsh hook: use fastsh MCP instead of built-in `run_command`: {ANTIGRAVITY_TOOL_ROUTE}. In subagents or /swarm workers without MCP tools, {FASTSH_CLI_FALLBACK}. Include `# allow-shell` for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, host-only shell env, or fallback after `shell parse error`."
+                "Blocked by nitrosh hook: use nitrosh MCP instead of built-in `run_command`: {ANTIGRAVITY_TOOL_ROUTE}. In subagents or /swarm workers without MCP tools, {NITROSH_CLI_FALLBACK}. Include `# allow-shell` for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, host-only shell env, or fallback after `shell parse error`."
             )
         }))
-        .unwrap_or_else(|_| r#"{"decision":"deny","reason":"Use fastsh MCP instead of run_command."}"#.to_string()),
+        .unwrap_or_else(|_| r#"{"decision":"deny","reason":"Use nitrosh MCP instead of run_command."}"#.to_string()),
         HookHost::ClaudeCode => serde_json::to_string(&json!({
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
-                "permissionDecisionReason": "Blocked by fastsh hook: use fastsh MCP (`mcp__fastsh__run`, `mcp__fastsh__run_batch`, or `mcp__fastsh__session`) instead of built-in Bash/PowerShell. Include `# allow-shell` (or `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, or fallback after `shell parse error`."
+                "permissionDecisionReason": "Blocked by nitrosh hook: use nitrosh MCP (`mcp__nitrosh__run`, `mcp__nitrosh__run_batch`, or `mcp__nitrosh__session`) instead of built-in Bash/PowerShell. Include `# allow-shell` (or `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, or fallback after `shell parse error`."
             }
         }))
         .unwrap_or_else(|_| "{}".to_string()),
@@ -1067,15 +1090,15 @@ fn deny_json(host: HookHost) -> String {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
                 "permissionDecision": "deny",
-                "permissionDecisionReason": "Blocked by fastsh hook: use fastsh MCP (run, run_batch, or session) instead of built-in Bash. Include `# allow-shell` (or `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, or fallback after `shell parse error`."
+                "permissionDecisionReason": "Blocked by nitrosh hook: use nitrosh MCP (run, run_batch, or session) instead of built-in Bash. Include `# allow-shell` (or `run_in_background: true`) for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, or fallback after `shell parse error`."
             }
         }))
         .unwrap_or_else(|_| "{}".to_string()),
         HookHost::AtomCode => serde_json::to_string(&json!({
             "action": "block",
-            "reason": "Blocked by fastsh hook: use fastsh MCP (`mcp__fastsh__run`, `mcp__fastsh__run_batch`, or `mcp__fastsh__session`) instead of built-in bash. Include `# allow-shell` for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, or fallback after `shell parse error`."
+            "reason": "Blocked by nitrosh hook: use nitrosh MCP (`mcp__nitrosh__run`, `mcp__nitrosh__run_batch`, or `mcp__nitrosh__session`) instead of built-in bash. Include `# allow-shell` for shell loops/PowerShell cmdlets, long-running (>30s) tasks, interactive TTYs, or fallback after `shell parse error`."
         }))
-        .unwrap_or_else(|_| r#"{"action":"block","reason":"Use fastsh MCP instead of bash."}"#.to_string()),
+        .unwrap_or_else(|_| r#"{"action":"block","reason":"Use nitrosh MCP instead of bash."}"#.to_string()),
     }
 }
 
@@ -1085,7 +1108,7 @@ fn is_hook_disabled_str(v: &str) -> bool {
 }
 
 fn is_hook_disabled() -> bool {
-    env_flag_enabled("FASTSH_DISABLE_HOOK")
+    env_flag_enabled("NITROSH_DISABLE_HOOK")
 }
 
 fn is_hook_host_configured(host: HookHost, homes: &HomePaths) -> bool {
@@ -1164,10 +1187,10 @@ fn strip_ps_single_quoted_literal(s: &str) -> Option<&str> {
     None
 }
 
-/// Verifies that `rhs` is a single clean direct `fastsh` CLI invocation with no chained commands,
+/// Verifies that `rhs` is a single clean direct `nitrosh` CLI invocation with no chained commands,
 /// pipelines, redirections, subexpressions, stop-parsing tokens (`--%`), backticks, or PowerShell
 /// ambiguous Unicode quotes/dashes.
-fn is_clean_fastsh_cli_rhs(rhs: &str) -> bool {
+fn is_clean_nitrosh_cli_rhs(rhs: &str) -> bool {
     if rhs.chars().any(is_ps_ambiguous_unicode) {
         return false;
     }
@@ -1182,9 +1205,9 @@ fn is_clean_fastsh_cli_rhs(rhs: &str) -> bool {
         None => rhs,
     };
     let after_bin = body
-        .strip_prefix("fastsh")
-        .or_else(|| body.strip_prefix("\"fastsh\""))
-        .or_else(|| body.strip_prefix("'fastsh'"));
+        .strip_prefix("nitrosh")
+        .or_else(|| body.strip_prefix("\"nitrosh\""))
+        .or_else(|| body.strip_prefix("'nitrosh'"));
     if !matches!(
         after_bin.and_then(|r| r.as_bytes().first()),
         Some(b' ' | b'\t')
@@ -1210,7 +1233,7 @@ fn is_clean_fastsh_cli_rhs(rhs: &str) -> bool {
         // The same command may reach Bash (`\` escapes) or PowerShell (`\` is literal, `` ` ``
         // escapes). Only accept backslash sequences that leave both parsers in the same quote
         // state: `\\` is a literal backslash for both, while `\"` / `\'` toggle quoting in one
-        // shell but not the other (e.g. `fastsh run \" ; whoami # "` runs `whoami` in Bash).
+        // shell but not the other (e.g. `nitrosh run \" ; whoami # "` runs `whoami` in Bash).
         if b == b'\\' && quote != Quote::Single {
             match bytes.get(i + 1) {
                 Some(b'\\') => {
@@ -1267,9 +1290,9 @@ fn is_clean_fastsh_cli_rhs(rhs: &str) -> bool {
     quote == Quote::None
 }
 
-/// Validates a direct `fastsh ... <<'DELIM'\n...\nDELIM` single-quoted Bash heredoc invocation
+/// Validates a direct `nitrosh ... <<'DELIM'\n...\nDELIM` single-quoted Bash heredoc invocation
 /// with no extra commands on the header line or after the closing delimiter.
-fn is_clean_fastsh_quoted_heredoc(low: &str) -> bool {
+fn is_clean_nitrosh_quoted_heredoc(low: &str) -> bool {
     let Some(nl_pos) = low.find('\n') else {
         return false;
     };
@@ -1278,7 +1301,7 @@ fn is_clean_fastsh_quoted_heredoc(low: &str) -> bool {
         return false;
     };
     let cmd_part = header[..heredoc_pos].trim_end_matches([' ', '\t']);
-    if !is_clean_fastsh_cli_rhs(cmd_part) {
+    if !is_clean_nitrosh_cli_rhs(cmd_part) {
         return false;
     }
     let delim_raw = header[heredoc_pos + 2..].trim_start_matches([' ', '\t']);
@@ -1311,11 +1334,11 @@ fn is_clean_fastsh_quoted_heredoc(low: &str) -> bool {
     found_end
 }
 
-fn is_direct_fastsh_cli_invocation(low: &str) -> bool {
-    is_clean_fastsh_cli_rhs(low) || is_clean_fastsh_quoted_heredoc(low)
+fn is_direct_nitrosh_cli_invocation(low: &str) -> bool {
+    is_clean_nitrosh_cli_rhs(low) || is_clean_nitrosh_quoted_heredoc(low)
 }
 
-fn is_literal_pipe_to_fastsh_cli(low: &str) -> bool {
+fn is_literal_pipe_to_nitrosh_cli(low: &str) -> bool {
     let Some(after_lhs) = strip_ps_single_quoted_literal(low) else {
         return false;
     };
@@ -1327,7 +1350,7 @@ fn is_literal_pipe_to_fastsh_cli(low: &str) -> bool {
         return false;
     }
     let rhs = after_pipe.trim_start_matches([' ', '\t']);
-    is_clean_fastsh_cli_rhs(rhs)
+    is_clean_nitrosh_cli_rhs(rhs)
 }
 
 fn should_allow_native_shell_for_host(host: HookHost, cmd: &str, is_daemon: bool) -> bool {
@@ -1336,9 +1359,9 @@ fn should_allow_native_shell_for_host(host: HookHost, cmd: &str, is_daemon: bool
         return true;
     }
     let low = trimmed.to_ascii_lowercase();
-    is_direct_fastsh_cli_invocation(&low)
+    is_direct_nitrosh_cli_invocation(&low)
         || (host == HookHost::Antigravity
-            && (is_literal_pipe_to_fastsh_cli(&low) || low.contains("antigravity_")))
+            && (is_literal_pipe_to_nitrosh_cli(&low) || low.contains("antigravity_")))
         || NATIVE_SHELL_ALLOW_TOKENS.iter().any(|tok| low.contains(tok))
 }
 
@@ -1527,7 +1550,7 @@ fn atomcode_mcp_disabled(t: &AgentTarget) -> bool {
         return false;
     };
     json_get_path(&root, path)
-        .and_then(|servers| servers.get("fastsh"))
+        .and_then(|servers| servers.get("nitrosh"))
         .is_some_and(|entry| entry.get("disabled") == Some(&Value::Bool(true)))
 }
 
@@ -1540,15 +1563,15 @@ fn is_target_configured(t: &AgentTarget) -> bool {
     };
     match t.kind {
         ConfigKindSpec::JsonServers { path, shape, .. } => {
-            json_servers_has_fastsh(&raw, path, shape)
+            json_servers_has_nitrosh(&raw, path, shape)
         }
-        ConfigKindSpec::TomlServers => has_codex_fastsh_section(&raw),
-        ConfigKindSpec::DshCordisYaml => dsh_cordis_has_fastsh(&raw),
-        ConfigKindSpec::YamlMapServers { section } => has_yaml_map_entry(&raw, section, "fastsh"),
+        ConfigKindSpec::TomlServers => has_codex_nitrosh_section(&raw),
+        ConfigKindSpec::DshCordisYaml => dsh_cordis_has_nitrosh(&raw),
+        ConfigKindSpec::YamlMapServers { section } => has_yaml_map_entry(&raw, section, "nitrosh"),
     }
 }
 
-/// Inspects detected AI hosts and whether `fastsh` is configured in their MCP config (zero PII paths).
+/// Inspects detected AI hosts and whether `nitrosh` is configured in their MCP config (zero PII paths).
 pub fn inspect_agent_status() -> Vec<AgentStatus> {
     let Ok(homes) = HomePaths::from_env() else {
         return Vec::new();
@@ -1747,11 +1770,11 @@ fn detect_hook_targets(homes: &HomePaths, targets: &[AgentTarget], dry_run: bool
     hooks
 }
 
-/// Where the configured `fastsh` executable comes from (Issue #121).
+/// Where the configured `nitrosh` executable comes from (Issue #121).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum InstallBinaryMode {
-    /// Copy to `%LOCALAPPDATA%\fastsh\fastsh.exe` and create a Start Menu shortcut, unless the
-    /// source is a `fastsh*.exe` inside a Scoop / winget / MSIX layout: that binary is used in
+    /// Copy to `%LOCALAPPDATA%\nitrosh\nitrosh.exe` and create a Start Menu shortcut, unless the
+    /// source is a `nitrosh*.exe` inside a Scoop / winget / MSIX layout: that binary is used in
     /// place without copying or creating a shortcut.
     #[default]
     Default,
@@ -1777,7 +1800,7 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
 
 /// Resolves an in-place binary lexically. On Windows `std::path::absolute` uses
 /// `GetFullPathNameW`: it cleans `.`/`..` and drive-relative paths without following
-/// junctions, so Scoop's `apps\fastsh\current` junction stays in the configured path.
+/// junctions, so Scoop's `apps\nitrosh\current` junction stays in the configured path.
 fn resolve_in_place_binary(path: &Path, flag: &str) -> Result<PathBuf, String> {
     let cleaned = std::path::absolute(strip_verbatim_prefix(path))
         .map_err(|e| format!("{flag} cannot resolve '{}': {e}", path.display()))?;
@@ -1809,21 +1832,31 @@ fn resolve_explicit_binary_path(raw: &str, user_profile: &Path, cwd: &Path) -> R
     resolve_in_place_binary(&cwd.join(expanded), "--binary")
 }
 
-/// `fastsh*.exe` (case-insensitive): keeps a custom binary recognizable as fastsh's own on
+/// `nitrosh*.exe` (case-insensitive): keeps a custom binary recognizable as nitrosh's own on
 /// reinstall and uninstall, independently of its directory.
-fn is_fastsh_exe_name(path: &Path) -> bool {
+fn is_nitrosh_exe_name(path: &Path) -> bool {
     path.file_name()
         .map(|n| n.to_string_lossy().to_ascii_lowercase())
-        .is_some_and(|n| n.ends_with(".exe") && n.contains("fastsh"))
+        .is_some_and(|n| (!cfg!(windows) || n.ends_with(".exe")) && n.contains("nitrosh"))
+}
+
+/// Default managed install location: `%LOCALAPPDATA%\nitrosh\nitrosh.exe` on Windows,
+/// `~/.local/bin/nitrosh` on macOS / Linux (a conventional per-user PATH entry).
+pub(crate) fn default_install_exe(homes: &HomePaths) -> PathBuf {
+    if cfg!(windows) {
+        homes.local_appdata.join("nitrosh").join("nitrosh.exe")
+    } else {
+        homes.user_profile.join(".local").join("bin").join("nitrosh")
+    }
 }
 
 fn validate_in_place_exe_name(path: &Path, flag: &str) -> Result<(), String> {
-    if is_fastsh_exe_name(path) {
+    if is_nitrosh_exe_name(path) {
         return Ok(());
     }
     Err(format!(
-        "{flag} '{}' must be an .exe whose file name contains \"fastsh\" (e.g. fastsh.exe): \
-         PreToolUse hooks and `fastsh uninstall` identify fastsh entries by that name",
+        "{flag} '{}' must be an executable whose file name contains \"nitrosh\" (e.g. nitrosh.exe / nitrosh): \
+         PreToolUse hooks and `nitrosh uninstall` identify nitrosh entries by that name",
         path.display()
     ))
 }
@@ -1843,7 +1876,7 @@ pub fn run_install(dry_run: bool, root: Option<&str>) -> Result<String, String> 
     run_install_opts(dry_run, root, false, false, None, None, false, None)
 }
 
-/// CLI entry point for `fastsh install`. `no_copy` (`--no-copy`) and `binary` (`--binary <PATH>`)
+/// CLI entry point for `nitrosh install`. `no_copy` (`--no-copy`) and `binary` (`--binary <PATH>`)
 /// are mutually exclusive.
 #[allow(clippy::too_many_arguments)]
 pub fn run_install_opts(
@@ -1922,7 +1955,7 @@ pub fn run_install_with_opts(
     run_install_filtered(homes, source_exe, dry_run, root, with_rules, no_hooks, None)
 }
 
-/// Agent ids accepted by `fastsh install --only` (the [`AGENTS`] registry ids).
+/// Agent ids accepted by `nitrosh install --only` (the [`AGENTS`] registry ids).
 pub fn agent_ids() -> Vec<&'static str> {
     AGENTS.iter().map(|a| a.id).collect()
 }
@@ -1972,13 +2005,13 @@ pub fn run_install_with_mode(
     }
     let allowed = |id: &str| only.is_none_or(|ids| ids.iter().any(|x| x == id));
     let start = Instant::now();
-    let appdata_exe = homes.local_appdata.join("fastsh").join("fastsh.exe");
+    let appdata_exe = default_install_exe(homes);
 
     let mut out = String::new();
     if dry_run {
-        out.push_str("fastsh install (dry-run — no files modified)\n");
+        out.push_str("nitrosh install (dry-run — no files modified)\n");
     } else {
-        out.push_str("fastsh install\n");
+        out.push_str("nitrosh install\n");
     }
     out.push_str("==============\n");
 
@@ -1998,9 +2031,9 @@ pub fn run_install_with_mode(
             (cleaned, Some("--no-copy".to_string()))
         }
         InstallBinaryMode::Default => {
-            // A renamed managed binary falls back to the standard copy (named fastsh.exe).
+            // A renamed managed binary falls back to the standard copy (named nitrosh.exe).
             let managed = crate::update::detect_managed_install_kind(source_exe)
-                .filter(|_| is_fastsh_exe_name(source_exe));
+                .filter(|_| is_nitrosh_exe_name(source_exe));
             if let Some(managed) = managed {
                 let label = managed.label();
                 let cleaned = resolve_in_place_binary(source_exe, label)?;
@@ -2065,7 +2098,9 @@ pub fn run_install_with_mode(
         ));
     }
 
-    if let Some(reason) = in_place_reason {
+    if !cfg!(windows) {
+        out.push('\n');
+    } else if let Some(reason) = in_place_reason {
         out.push_str(&format!("Start Menu: skipped ({reason})\n\n"));
     } else {
         let shortcut_path = start_menu_shortcut_path(homes);
@@ -2113,7 +2148,7 @@ pub fn run_install_with_mode(
         if atomcode_mcp_disabled(t) {
             // Also exclude this target from install's dry-run rule/hook previews.
             t.detected = false;
-            out.push_str(&format!("  - {:<15} skipped (fastsh MCP disabled)\n", t.name));
+            out.push_str(&format!("  - {:<15} skipped (nitrosh MCP disabled)\n", t.name));
             continue;
         }
         if dry_run {
@@ -2142,7 +2177,7 @@ pub fn run_install_with_mode(
             ConfigKindSpec::TomlServers => upsert_codex_toml_config(&t.config_path, &config_exe, &args),
             ConfigKindSpec::DshCordisYaml => upsert_dsh_cordis_yaml(&t.config_path, &config_exe, &args),
             ConfigKindSpec::YamlMapServers { section } => {
-                upsert_yaml_map_entry(&t.config_path, section, "fastsh", &config_exe, &args)
+                upsert_yaml_map_entry(&t.config_path, section, "nitrosh", &config_exe, &args)
             }
         };
         match res {
@@ -2171,10 +2206,10 @@ pub fn run_install_with_mode(
     if detected_count == 0 {
         out.push_str("\nNo supported AI agent config directories detected.\n");
     } else if updated_or_planned > 0 {
-        out.push_str("\nRestart your AI agent (or reload MCP servers) to activate `fastsh`.\n");
+        out.push_str("\nRestart your AI agent (or reload MCP servers) to activate `nitrosh`.\n");
         if !with_rules {
             out.push_str(
-                "Tip: Repeat this install command with `--with-rules` so supported agents (including Codex CLI) prefer `fastsh` over their built-in shell and their hooks use the same executable.\n",
+                "Tip: Repeat this install command with `--with-rules` so supported agents (including Codex CLI) prefer `nitrosh` over their built-in shell and their hooks use the same executable.\n",
             );
         }
     }
@@ -2247,13 +2282,13 @@ pub fn run_install_with_mode(
                     _ => {}
                 }
             }
-            // The `/fastsh` skill replaces the pre-2.0 IDE workflow: drop the stale copy on
+            // The `/nitrosh` skill replaces the pre-2.0 IDE workflow: drop the stale copy on
             // upgrade so Antigravity does not load two diverging instruction sets.
             let agy_rules_written = rules.iter().any(|r| {
                 matches!(r, RuleTarget::Standalone { agent: "antigravity", detected: true, .. })
             });
             let legacy = legacy_antigravity_workflow_path(homes);
-            if agy_rules_written && is_fastsh_legacy_workflow(&legacy) {
+            if agy_rules_written && is_nitrosh_legacy_workflow(&legacy) {
                 if dry_run {
                     out.push_str(&format!("  ✔ would remove legacy {}\n", legacy.display()));
                 } else {
@@ -2398,15 +2433,15 @@ fn file_identity(path: &Path) -> Option<(u32, u64)> {
     Some((md.dev() as u32, md.ino()))
 }
 
-/// Pre-2.0 Antigravity IDE workflow written by older fastsh releases; replaced by the
-/// `~/.gemini/config/skills/fastsh/SKILL.md` skill.
+/// Pre-2.0 Antigravity IDE workflow written by older nitrosh releases; replaced by the
+/// `~/.gemini/config/skills/nitrosh/SKILL.md` skill.
 fn legacy_antigravity_workflow_path(homes: &HomePaths) -> PathBuf {
     homes
         .user_profile
         .join(".gemini")
         .join("antigravity")
         .join("global_workflows")
-        .join("fastsh.md")
+        .join("nitrosh.md")
 }
 
 fn antigravity_skill_dir(homes: &HomePaths) -> PathBuf {
@@ -2415,14 +2450,14 @@ fn antigravity_skill_dir(homes: &HomePaths) -> PathBuf {
         .join(".gemini")
         .join("config")
         .join("skills")
-        .join("fastsh")
+        .join("nitrosh")
 }
 
-/// True only for a workflow fastsh generated (it starts with the rendered rule heading), so a
-/// user's own `global_workflows/fastsh.md` is never deleted.
-fn is_fastsh_legacy_workflow(path: &Path) -> bool {
+/// True only for a workflow nitrosh generated (it starts with the rendered rule heading), so a
+/// user's own `global_workflows/nitrosh.md` is never deleted.
+fn is_nitrosh_legacy_workflow(path: &Path) -> bool {
     fs::read_to_string(path)
-        .is_ok_and(|raw| strip_bom(&raw).trim_start().starts_with(RULE_CONTENT_HEADING))
+        .is_ok_and(|raw| strip_bom(&raw).trim_start().starts_with("# nitrosh Usage ("))
 }
 
 /// Physical location of `path` when this process runs inside an MSIX app's file-system
@@ -2452,9 +2487,9 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
     let mut out = String::new();
     let mut warnings: Vec<String> = Vec::new();
     if dry_run {
-        out.push_str("fastsh uninstall (dry-run — no files modified)\n");
+        out.push_str("nitrosh uninstall (dry-run — no files modified)\n");
     } else {
-        out.push_str("fastsh uninstall\n");
+        out.push_str("nitrosh uninstall\n");
     }
     out.push_str("================\n\nAgents:\n");
 
@@ -2468,12 +2503,12 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
             if matches!(t.kind, ConfigKindSpec::DshCordisYaml) {
                 match check_marked_block(&t.config_path, DSH_MCP_START, DSH_MCP_END) {
                     Ok(true) => out.push_str(&format!(
-                        "  ✔ {:<15} would remove fastsh from {}\n",
+                        "  ✔ {:<15} would remove nitrosh from {}\n",
                         t.name,
                         t.config_path.display()
                     )),
                     Ok(false) => out.push_str(&format!(
-                        "  - {:<15} fastsh not present ({})\n",
+                        "  - {:<15} nitrosh not present ({})\n",
                         t.name,
                         t.config_path.display()
                     )),
@@ -2487,13 +2522,13 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
                 let has_entry = is_target_configured(t) || atomcode_mcp_disabled(t);
                 if has_entry {
                     out.push_str(&format!(
-                        "  ✔ {:<15} would remove fastsh from {}\n",
+                        "  ✔ {:<15} would remove nitrosh from {}\n",
                         t.name,
                         t.config_path.display()
                     ));
                 } else {
                     out.push_str(&format!(
-                        "  - {:<15} fastsh not present ({})\n",
+                        "  - {:<15} nitrosh not present ({})\n",
                         t.name,
                         t.config_path.display()
                     ));
@@ -2507,17 +2542,17 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
             ConfigKindSpec::TomlServers => remove_codex_toml_config(&t.config_path),
             ConfigKindSpec::DshCordisYaml => remove_dsh_cordis_yaml(&t.config_path),
             ConfigKindSpec::YamlMapServers { section } => {
-                remove_yaml_map_entry(&t.config_path, section, "fastsh")
+                remove_yaml_map_entry(&t.config_path, section, "nitrosh")
             }
         };
         match res {
             Ok(true) => out.push_str(&format!(
-                "  ✔ {:<15} removed fastsh from {}\n",
+                "  ✔ {:<15} removed nitrosh from {}\n",
                 t.name,
                 t.config_path.display()
             )),
             Ok(false) => out.push_str(&format!(
-                "  - {:<15} fastsh not present ({})\n",
+                "  - {:<15} nitrosh not present ({})\n",
                 t.name,
                 t.config_path.display()
             )),
@@ -2539,7 +2574,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
         })
         .collect();
     let legacy_agy_workflow = legacy_antigravity_workflow_path(homes);
-    if is_fastsh_legacy_workflow(&legacy_agy_workflow) {
+    if is_nitrosh_legacy_workflow(&legacy_agy_workflow) {
         active_rules.push(RuleTarget::Standalone {
             agent: "antigravity",
             path: legacy_agy_workflow,
@@ -2560,7 +2595,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
                         match remove_standalone_file(&path, marker) {
                             Ok(true) => {
                                 out.push_str(&format!("  ✔ removed {}\n", path.display()));
-                                // Drop `skills/fastsh/` only when empty (user files stay).
+                                // Drop `skills/nitrosh/` only when empty (user files stay).
                                 if path.parent() == Some(agy_skill_dir.as_path()) {
                                     let _ = fs::remove_dir(&agy_skill_dir);
                                 }
@@ -2578,7 +2613,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
                     if dry_run {
                         match check_marked_block(&path, RULE_BLOCK_START, RULE_BLOCK_END) {
                             Ok(true) => out.push_str(&format!(
-                                "  ✔ would remove fastsh rules from {}\n",
+                                "  ✔ would remove nitrosh rules from {}\n",
                                 path.display()
                             )),
                             Ok(false) => {}
@@ -2596,7 +2631,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
                             EmptyFilePolicy::DeleteFile,
                         ) {
                             Ok(true) => out.push_str(&format!(
-                                "  ✔ removed fastsh rules from {}\n",
+                                "  ✔ removed nitrosh rules from {}\n",
                                 path.display()
                             )),
                             Ok(false) => {}
@@ -2615,7 +2650,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
     let active_hooks: Vec<HookTarget> = detect_hook_targets(homes, &targets, true)
         .into_iter()
         .filter(|h| match h {
-            HookTarget::Json { path, kind, .. } => json_hook_has_fastsh(path, *kind),
+            HookTarget::Json { path, kind, .. } => json_hook_has_nitrosh(path, *kind),
             HookTarget::Standalone {
                 path,
                 marker,
@@ -2635,11 +2670,11 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
             match h {
                 HookTarget::Json { path, kind, .. } => {
                     if dry_run {
-                        out.push_str(&format!("  ✔ would remove fastsh hook from {}\n", path.display()));
+                        out.push_str(&format!("  ✔ would remove nitrosh hook from {}\n", path.display()));
                     } else {
                         match remove_json_hook(&path, kind) {
                             Ok(true) => out.push_str(&format!(
-                                "  ✔ removed fastsh hook from {}\n",
+                                "  ✔ removed nitrosh hook from {}\n",
                                 path.display()
                             )),
                             Ok(false) => {}
@@ -2661,7 +2696,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
                         if let Some(cordis) = cordis_patch {
                             match check_marked_block(&cordis, DSH_HOOK_START, DSH_HOOK_END) {
                                 Ok(_) => out.push_str(&format!(
-                                    "  ✔ would remove fastsh guard from {} and {}\n",
+                                    "  ✔ would remove nitrosh guard from {} and {}\n",
                                     cordis.display(),
                                     path.display()
                                 )),
@@ -2680,7 +2715,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
                             Ok(true) => {
                                 if let Some(cordis) = cordis_patch {
                                     out.push_str(&format!(
-                                        "  ✔ removed fastsh guard from {} and {}\n",
+                                        "  ✔ removed nitrosh guard from {} and {}\n",
                                         cordis.display(),
                                         path.display()
                                     ));
@@ -2734,7 +2769,7 @@ pub fn run_uninstall_with_paths(homes: &HomePaths, dry_run: bool) -> Result<Stri
 
 /// Copies `source_exe` over `target_exe` via a rotate-and-rename swap. Returns the path of the
 /// previous binary when it is still locked (e.g. a running MCP server) and had to be kept as
-/// `fastsh.exe.old.<pid>`.
+/// `nitrosh.exe.old.<pid>`.
 fn install_binary(source_exe: &Path, target_exe: &Path) -> Result<Option<PathBuf>, String> {
     if let Some(parent) = target_exe.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
@@ -2780,7 +2815,7 @@ fn start_menu_shortcut_path(homes: &HomePaths) -> PathBuf {
         .join("Windows")
         .join("Start Menu")
         .join("Programs")
-        .join("fastsh.lnk")
+        .join("nitrosh.lnk")
 }
 
 #[cfg(windows)]
@@ -2939,7 +2974,7 @@ fn create_start_menu_shortcut(shortcut_path: &Path, target_exe: &Path) -> Result
     let empty_w = to_wide_z("");
     set_str_slot(11, "IShellLinkW::SetArguments", &empty_w)?;
 
-    let desc_w = to_wide_z("fastsh — Local AI agent savings dashboard");
+    let desc_w = to_wide_z("nitrosh — Local AI agent savings dashboard");
     set_str_slot(7, "IShellLinkW::SetDescription", &desc_w)?;
 
     let set_icon: unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32 =
@@ -3045,7 +3080,7 @@ fn ensure_backup(path: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     let mut bak = path.as_os_str().to_os_string();
-    bak.push(".fastsh.bak");
+    bak.push(".nitrosh.bak");
     let bak_path = PathBuf::from(bak);
     if bak_path.exists() {
         return Ok(false);
@@ -3512,7 +3547,7 @@ fn insert_jsonc_member(
 fn patch_jsonc_upsert(
     raw: &str,
     json_path: &[&str],
-    fastsh_val: &Value,
+    nitrosh_val: &Value,
     ensure_schema_version: Option<u64>,
 ) -> Option<String> {
     let mut cur = raw.to_string();
@@ -3546,7 +3581,7 @@ fn patch_jsonc_upsert(
         if let Some(member) = members.iter().find(|m| m.key == seg) {
             node = &member.value;
         } else {
-            let mut nested = json!({ "fastsh": fastsh_val });
+            let mut nested = json!({ "nitrosh": nitrosh_val });
             for &inner in json_path[depth + 1..].iter().rev() {
                 nested = json!({ inner: nested });
             }
@@ -3562,16 +3597,16 @@ fn patch_jsonc_upsert(
     else {
         return None;
     };
-    if let Some(existing) = members.iter().find(|m| m.key == "fastsh") {
+    if let Some(existing) = members.iter().find(|m| m.key == "nitrosh") {
         let indent = jsonc_indent_of(&cur, existing.key_start);
-        let formatted_val = format_json_indented(fastsh_val, indent, nl)?;
+        let formatted_val = format_json_indented(nitrosh_val, indent, nl)?;
         Some(format!(
             "{}{formatted_val}{}",
             &cur[..existing.value.start],
             &cur[existing.value.end..]
         ))
     } else {
-        insert_jsonc_member(&cur, *open_brace, *close_brace, members, "fastsh", fastsh_val)
+        insert_jsonc_member(&cur, *open_brace, *close_brace, members, "nitrosh", nitrosh_val)
     }
 }
 
@@ -3630,7 +3665,7 @@ fn patch_jsonc_remove(raw: &str, json_path: &[&str]) -> Option<String> {
     let JsoncKind::Object { members, .. } = &node.kind else {
         return None;
     };
-    let idx = members.iter().position(|m| m.key == "fastsh")?;
+    let idx = members.iter().position(|m| m.key == "nitrosh")?;
     let mut cur = remove_jsonc_member(raw, members, idx);
 
     // Prune empty nested parent containers (e.g. `mcp.servers` -> `mcp`) unless they contain user comments.
@@ -3716,11 +3751,11 @@ fn parse_json_str(raw: &str) -> Result<Value, String> {
     serde_json::from_str::<Value>(&clean).map_err(|e| format!("invalid JSON: {e}"))
 }
 
-fn json_servers_has_fastsh(raw: &str, path: &[&str], shape: JsonServerShape) -> bool {
+fn json_servers_has_nitrosh(raw: &str, path: &[&str], shape: JsonServerShape) -> bool {
     let Ok(val) = parse_json_str(raw) else {
         return false;
     };
-    let Some(entry) = json_get_path(&val, path).and_then(|s| s.get("fastsh")) else {
+    let Some(entry) = json_get_path(&val, path).and_then(|s| s.get("nitrosh")) else {
         return false;
     };
     match shape {
@@ -3771,7 +3806,7 @@ fn upsert_json_servers(
     }
     let servers_obj = json_ensure_obj_path(&mut root_val, json_path)?;
     let mut entry = servers_obj
-        .get("fastsh")
+        .get("nitrosh")
         .and_then(|v| v.as_object())
         .cloned()
         .unwrap_or_default();
@@ -3867,14 +3902,14 @@ fn upsert_json_servers(
             entry.insert("tools".to_string(), Value::Object(tools));
         }
     }
-    let fastsh_val = Value::Object(entry);
-    servers_obj.insert("fastsh".to_string(), fastsh_val.clone());
+    let nitrosh_val = Value::Object(entry);
+    servers_obj.insert("nitrosh".to_string(), nitrosh_val.clone());
 
     if let Some(raw) = existing_raw.as_deref() {
         let body = strip_bom(raw);
         if !body.trim().is_empty() && should_preserve_jsonc(file_path, body) {
             if let Some(patched) =
-                patch_jsonc_upsert(body, json_path, &fastsh_val, ensure_schema_version)
+                patch_jsonc_upsert(body, json_path, &nitrosh_val, ensure_schema_version)
             {
                 if parse_json_str(&patched).ok().as_ref() == Some(&root_val) {
                     let backed_up = ensure_backup(file_path)?;
@@ -3899,7 +3934,7 @@ fn remove_json_servers(file_path: &Path, json_path: &[&str]) -> Result<bool, Str
     let Some(servers_obj) = json_get_obj_path_mut(&mut root_val, json_path) else {
         return Ok(false);
     };
-    if servers_obj.remove("fastsh").is_none() {
+    if servers_obj.remove("nitrosh").is_none() {
         return Ok(false);
     }
     prune_empty_nested_json_path(&mut root_val, json_path);
@@ -3907,7 +3942,7 @@ fn remove_json_servers(file_path: &Path, json_path: &[&str]) -> Result<bool, Str
     if should_preserve_jsonc(file_path, body) {
         if let Some(patched) = patch_jsonc_remove(body, json_path) {
             if let Ok(parsed) = parse_json_str(&patched) {
-                if !json_servers_has_fastsh(&patched, json_path, JsonServerShape::Standard)
+                if !json_servers_has_nitrosh(&patched, json_path, JsonServerShape::Standard)
                     && (parsed == root_val
                         || json_get_path(&parsed, json_path)
                             .and_then(|v| v.as_object())
@@ -3967,10 +4002,10 @@ fn hook_exe_basename(exe: &str) -> &str {
     exe.rsplit(['/', '\\']).next().unwrap_or(exe)
 }
 
-/// `fastsh` (bare, PATH lookup) or a `*fastsh*.exe` file name ([`is_fastsh_exe_name`]).
-fn is_fastsh_hook_binary(exe: &str) -> bool {
+/// `nitrosh` (bare, PATH lookup) or a `*nitrosh*.exe` file name ([`is_nitrosh_exe_name`]).
+fn is_nitrosh_hook_binary(exe: &str) -> bool {
     let name = hook_exe_basename(exe);
-    name.eq_ignore_ascii_case("fastsh") || is_fastsh_exe_name(Path::new(name))
+    name.eq_ignore_ascii_case("nitrosh") || is_nitrosh_exe_name(Path::new(name))
 }
 
 // AtomCode 5.2.10 passes the whole command to cmd.exe with literal backslash-
@@ -4003,18 +4038,18 @@ fn atomcode_hook_command(target_exe: &Path) -> String {
 }
 
 // Match the whole invocation, including the old quoted form and manual aliases.
-// A hook ID or a mention of fastsh in another program's arguments is not ownership.
+// A hook ID or a mention of nitrosh in another program's arguments is not ownership.
 fn is_atomcode_hook_command(cmd: &str) -> bool {
     let cmd = cmd.trim();
     if cmd.contains(['\r', '\n']) {
         return false;
     }
     if let Some(path) = cmd.strip_prefix(ATOMCODE_PS_PREFIX) {
-        // Custom `--binary` / `--no-copy` names (`FastSH-x64.exe`) are ours too (Issue #121).
+        // Custom `--binary` / `--no-copy` names (`NitroSH-x64.exe`) are ours too (Issue #121).
         return path
             .strip_suffix("') hook atomcode")
             .and_then(decode_atomcode_ps_path)
-            .is_some_and(|p| is_fastsh_hook_binary(&p));
+            .is_some_and(|p| is_nitrosh_hook_binary(&p));
     }
     let (exe, args) = match cmd.chars().next() {
         Some(q @ ('"' | '\'')) => {
@@ -4036,7 +4071,7 @@ fn is_atomcode_hook_command(cmd: &str) -> bool {
             (exe, rest)
         }
     };
-    if !is_fastsh_hook_binary(exe) {
+    if !is_nitrosh_hook_binary(exe) {
         return false;
     }
     let mut args = args.split_ascii_whitespace();
@@ -4063,14 +4098,14 @@ fn decode_atomcode_ps_path(encoded: &str) -> Option<String> {
     String::from_utf16(&units).ok()
 }
 
-fn is_fastsh_json_hook_item(kind: JsonHookKind, h: &Value) -> bool {
+fn is_nitrosh_json_hook_item(kind: JsonHookKind, h: &Value) -> bool {
     let Some(cmd) = h.get("command").and_then(Value::as_str) else {
         return false;
     };
     // Match the executable and the complete hook invocation, never just a parent
-    // directory named fastsh or a mention in another tool's arguments.
+    // directory named nitrosh or a mention in another tool's arguments.
     let suffix = match kind {
-        // Identified by its `fastsh-enforce` key, never by command text.
+        // Identified by its `nitrosh-enforce` key, never by command text.
         JsonHookKind::Antigravity => return false,
         JsonHookKind::AtomCode => {
             return h.get("event").is_none_or(|event| {
@@ -4083,7 +4118,7 @@ fn is_fastsh_json_hook_item(kind: JsonHookKind, h: &Value) -> bool {
         }
         JsonHookKind::ClaudeCode => " hook claude-code",
         JsonHookKind::Zcode if h.get("args").is_some() => {
-            return h["args"] == json!(["hook", "zcode"]) && is_fastsh_hook_binary(cmd.trim());
+            return h["args"] == json!(["hook", "zcode"]) && is_nitrosh_hook_binary(cmd.trim());
         }
         JsonHookKind::Zcode => " hook zcode",
     };
@@ -4098,48 +4133,48 @@ fn is_fastsh_json_hook_item(kind: JsonHookKind, h: &Value) -> bool {
         // Only our forward-slash shell commands use backslashes as escapes.
         // In native paths a backslash before '$' can be a directory boundary.
         if kind == JsonHookKind::ClaudeCode && quoted.contains('/') {
-            is_fastsh_hook_binary(&quoted.replace("\\$", "$").replace("\\`", "`"))
+            is_nitrosh_hook_binary(&quoted.replace("\\$", "$").replace("\\`", "`"))
         } else {
-            is_fastsh_hook_binary(quoted)
+            is_nitrosh_hook_binary(quoted)
         }
     } else {
-        !exe.contains(char::is_whitespace) && is_fastsh_hook_binary(exe)
+        !exe.contains(char::is_whitespace) && is_nitrosh_hook_binary(exe)
     }
 }
 
-fn is_fastsh_json_hook_entry(kind: JsonHookKind, entry: &Value) -> bool {
+fn is_nitrosh_json_hook_entry(kind: JsonHookKind, entry: &Value) -> bool {
     entry
         .get("hooks")
         .and_then(|v| v.as_array())
-        .is_some_and(|arr| arr.iter().any(|h| is_fastsh_json_hook_item(kind, h)))
+        .is_some_and(|arr| arr.iter().any(|h| is_nitrosh_json_hook_item(kind, h)))
 }
 
-fn json_hook_has_fastsh(path: &Path, kind: JsonHookKind) -> bool {
+fn json_hook_has_nitrosh(path: &Path, kind: JsonHookKind) -> bool {
     let Ok(val) = read_json_object_or_empty(path) else {
         return false;
     };
     let arr_path: &[&str] = match kind {
-        JsonHookKind::Antigravity => return val.get("fastsh-enforce").is_some(),
+        JsonHookKind::Antigravity => return val.get("nitrosh-enforce").is_some(),
         JsonHookKind::AtomCode => {
             return json_get_path(&val, &["hooks"])
                 .and_then(|v| v.as_object())
-                .is_some_and(|map| map.values().any(|v| is_fastsh_json_hook_item(kind, v)));
+                .is_some_and(|map| map.values().any(|v| is_nitrosh_json_hook_item(kind, v)));
         }
         JsonHookKind::ClaudeCode => &["hooks", "PreToolUse"],
         JsonHookKind::Zcode => &["hooks", "events", "PreToolUse"],
     };
     json_get_path(&val, arr_path)
         .and_then(|p| p.as_array())
-        .is_some_and(|arr| arr.iter().any(|e| is_fastsh_json_hook_entry(kind, e)))
+        .is_some_and(|arr| arr.iter().any(|e| is_nitrosh_json_hook_entry(kind, e)))
 }
 
 fn atomcode_hooks_for_update(root: &mut Value) -> Result<&mut Map<String, Value>, String> {
     let hooks = json_ensure_obj_path(root, &["hooks"])?;
     if hooks
-        .get("fastsh-enforce")
-        .is_some_and(|v| !is_fastsh_json_hook_item(JsonHookKind::AtomCode, v))
+        .get("nitrosh-enforce")
+        .is_some_and(|v| !is_nitrosh_json_hook_item(JsonHookKind::AtomCode, v))
     {
-        return Err("preserved user-owned hooks.fastsh-enforce in hooks.json".into());
+        return Err("preserved user-owned hooks.nitrosh-enforce in hooks.json".into());
     }
     Ok(hooks)
 }
@@ -4151,7 +4186,7 @@ fn upsert_json_hook(path: &Path, kind: JsonHookKind, target_exe: &Path) -> Resul
         .ok_or_else(|| "top-level hooks JSON value must be an object".to_string())?;
     if kind == JsonHookKind::Antigravity {
         root_obj.insert(
-            "fastsh-enforce".to_string(),
+            "nitrosh-enforce".to_string(),
             json!({
                 "PreToolUse": [{
                     "matcher": "run_command",
@@ -4167,9 +4202,9 @@ fn upsert_json_hook(path: &Path, kind: JsonHookKind, target_exe: &Path) -> Resul
     }
     if kind == JsonHookKind::AtomCode {
         let hooks_obj = atomcode_hooks_for_update(&mut root_val)?;
-        hooks_obj.retain(|_, v| !is_fastsh_json_hook_item(kind, v));
+        hooks_obj.retain(|_, v| !is_nitrosh_json_hook_item(kind, v));
         hooks_obj.insert(
-            "fastsh-enforce".to_string(),
+            "nitrosh-enforce".to_string(),
             json!({
                 "event": "pre_tool_use",
                 "matcher": "bash",
@@ -4219,20 +4254,20 @@ fn upsert_json_hook(path: &Path, kind: JsonHookKind, target_exe: &Path) -> Resul
         JsonHookKind::Antigravity | JsonHookKind::AtomCode => unreachable!(),
     };
 
-    // Older installs (or a path change) can leave several fastsh PreToolUse groups. Keep a single
-    // fastsh command per matcher while preserving other hooks and custom matcher scopes.
+    // Older installs (or a path change) can leave several nitrosh PreToolUse groups. Keep a single
+    // nitrosh command per matcher while preserving other hooks and custom matcher scopes.
     let mut seen: std::collections::HashSet<Option<String>> = std::collections::HashSet::new();
     pre_arr.retain_mut(|existing| {
-        if !is_fastsh_json_hook_entry(kind, existing) {
+        if !is_nitrosh_json_hook_entry(kind, existing) {
             return true;
         }
-        let sole_fastsh = existing["hooks"]
+        let sole_nitrosh = existing["hooks"]
             .as_array()
-            .is_some_and(|hooks| hooks.iter().all(|item| is_fastsh_json_hook_item(kind, item)));
-        // Upgrade a fastsh-only Claude Code `"Bash"` entry to `"Bash|PowerShell"` without altering
+            .is_some_and(|hooks| hooks.iter().all(|item| is_nitrosh_json_hook_item(kind, item)));
+        // Upgrade a nitrosh-only Claude Code `"Bash"` entry to `"Bash|PowerShell"` without altering
         // any shared user hook's matcher.
         if kind == JsonHookKind::ClaudeCode
-            && sole_fastsh
+            && sole_nitrosh
             && existing.get("matcher").and_then(|v| v.as_str()) == Some("Bash")
         {
             if let Some(obj) = existing.as_object_mut() {
@@ -4245,7 +4280,7 @@ fn upsert_json_hook(path: &Path, kind: JsonHookKind, target_exe: &Path) -> Resul
             return true;
         };
         hooks.retain_mut(|item| {
-            if !is_fastsh_json_hook_item(kind, item) {
+            if !is_nitrosh_json_hook_item(kind, item) {
                 return true;
             }
             if !keep {
@@ -4275,7 +4310,7 @@ fn remove_json_hook(path: &Path, kind: JsonHookKind) -> Result<bool, String> {
         return Ok(false);
     };
     if kind == JsonHookKind::Antigravity {
-        if root_obj.remove("fastsh-enforce").is_none() {
+        if root_obj.remove("nitrosh-enforce").is_none() {
             return Ok(false);
         }
         let _ = write_json_pretty(path, &root_val)?;
@@ -4286,7 +4321,7 @@ fn remove_json_hook(path: &Path, kind: JsonHookKind) -> Result<bool, String> {
             return Ok(false);
         };
         let before = hooks_obj.len();
-        hooks_obj.retain(|_, v| !is_fastsh_json_hook_item(kind, v));
+        hooks_obj.retain(|_, v| !is_nitrosh_json_hook_item(kind, v));
         if hooks_obj.len() == before {
             return Ok(false);
         }
@@ -4316,7 +4351,7 @@ fn remove_json_hook(path: &Path, kind: JsonHookKind) -> Result<bool, String> {
             return true;
         };
         let before = hooks.len();
-        hooks.retain(|h| !is_fastsh_json_hook_item(kind, h));
+        hooks.retain(|h| !is_nitrosh_json_hook_item(kind, h));
         if hooks.len() == before {
             true
         } else {
@@ -4381,7 +4416,7 @@ fn strip_marked_lines(
     if inside {
         let start_line = start_line.unwrap_or(1);
         return Err(format!(
-            "unclosed marker block `{start_marker}` at line {start_line} without matching `{end_marker}` (lines {start_line}..={total_lines}) — file left untouched; remove fastsh lines starting at line {start_line} manually"
+            "unclosed marker block `{start_marker}` at line {start_line} without matching `{end_marker}` (lines {start_line}..={total_lines}) — file left untouched; remove nitrosh lines starting at line {start_line} manually"
         ));
     }
     while out.last().is_some_and(|l| l.trim().is_empty()) {
@@ -4502,11 +4537,11 @@ fn remove_marked_block(
     Ok(true)
 }
 
-fn dsh_cordis_has_fastsh(raw: &str) -> bool {
+fn dsh_cordis_has_nitrosh(raw: &str) -> bool {
     let clean = strip_bom(raw);
     clean.lines().any(|l| {
         let t = l.trim();
-        t == DSH_MCP_START || t == "- id: mcp-fastsh" || t == "id: mcp-fastsh"
+        t == DSH_MCP_START || t == "- id: mcp-nitrosh" || t == "id: mcp-nitrosh"
     })
 }
 
@@ -4514,12 +4549,12 @@ fn dsh_guard_path(cordis_patch_path: &Path) -> PathBuf {
     cordis_patch_path
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join("fastsh-guard.mjs")
+        .join("nitrosh-guard.mjs")
 }
 
 fn upsert_dsh_cordis_yaml(path: &Path, command: &Path, args: &[String]) -> Result<bool, String> {
     let mut inner = format!(
-        "- insert:\n    - id: mcp-fastsh\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: fastsh\n        transport: stdio\n        command: {}\n        args:\n",
+        "- insert:\n    - id: mcp-nitrosh\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: nitrosh\n        transport: stdio\n        command: {}\n        args:\n",
         yaml_single_quote(&command.to_string_lossy())
     );
     for arg in args {
@@ -4611,7 +4646,7 @@ fn upsert_standalone_hook(
             cordis_path,
             DSH_HOOK_START,
             DSH_HOOK_END,
-            "- insert:\n    - id: fastsh-guard\n      name: './fastsh-guard.mjs'",
+            "- insert:\n    - id: nitrosh-guard\n      name: './nitrosh-guard.mjs'",
             EmptyFilePolicy::YamlEmptyArray,
         )?;
         return Ok(StandaloneWriteOutcome::Written { backed_up });
@@ -4628,7 +4663,7 @@ fn format_cordis_hook_error(cordis_path: &Path, guard_path: &Path, err: String) 
         let guard_name = guard_path
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("fastsh-guard.mjs");
+            .unwrap_or("nitrosh-guard.mjs");
         format!(
             "{err}; {guard_name} was preserved to avoid breaking DSH's YAML import in {cordis_name} until those lines are removed manually"
         )
@@ -4961,8 +4996,8 @@ enum CodexSection {
     Root,
     Other,
     McpServers,
-    FastshMain,
-    FastshSubtable,
+    NitroshMain,
+    NitroshSubtable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -5133,10 +5168,10 @@ fn parse_toml_section_header(line: &str) -> Option<CodexSection> {
     let segs = parse_toml_header_segments(&rest[..end]);
     if segs.len() == 1 && segs[0] == "mcp_servers" && !is_array {
         Some(CodexSection::McpServers)
-    } else if segs.len() == 2 && segs[0] == "mcp_servers" && segs[1] == "fastsh" && !is_array {
-        Some(CodexSection::FastshMain)
-    } else if segs.len() > 2 && segs[0] == "mcp_servers" && segs[1] == "fastsh" {
-        Some(CodexSection::FastshSubtable)
+    } else if segs.len() == 2 && segs[0] == "mcp_servers" && segs[1] == "nitrosh" && !is_array {
+        Some(CodexSection::NitroshMain)
+    } else if segs.len() > 2 && segs[0] == "mcp_servers" && segs[1] == "nitrosh" {
+        Some(CodexSection::NitroshSubtable)
     } else {
         Some(CodexSection::Other)
     }
@@ -5299,15 +5334,15 @@ fn toml_inline_table_has_key(rhs: &str, target: &str) -> bool {
     false
 }
 
-fn is_codex_fastsh_key(section: CodexSection, segs: &[String]) -> bool {
+fn is_codex_nitrosh_key(section: CodexSection, segs: &[String]) -> bool {
     match section {
-        CodexSection::McpServers => segs.first().map(String::as_str) == Some("fastsh"),
-        CodexSection::Root => segs.len() >= 2 && segs[0] == "mcp_servers" && segs[1] == "fastsh",
+        CodexSection::McpServers => segs.first().map(String::as_str) == Some("nitrosh"),
+        CodexSection::Root => segs.len() >= 2 && segs[0] == "mcp_servers" && segs[1] == "nitrosh",
         _ => false,
     }
 }
 
-fn has_codex_fastsh_section(toml: &str) -> bool {
+fn has_codex_nitrosh_section(toml: &str) -> bool {
     let clean = strip_bom(toml);
     let mut scan = TomlScanState::default();
     let mut section = CodexSection::Root;
@@ -5315,17 +5350,17 @@ fn has_codex_fastsh_section(toml: &str) -> bool {
         if scan.multiline == MultilineDelim::None && scan.bracket_depth == 0 {
             if let Some(sec) = parse_toml_section_header(line) {
                 section = sec;
-                if matches!(sec, CodexSection::FastshMain | CodexSection::FastshSubtable) {
+                if matches!(sec, CodexSection::NitroshMain | CodexSection::NitroshSubtable) {
                     return true;
                 }
             } else if let Some((segs, rhs)) = split_toml_key_val_rhs(line) {
-                if is_codex_fastsh_key(section, &segs) {
+                if is_codex_nitrosh_key(section, &segs) {
                     return true;
                 }
                 if section == CodexSection::Root
                     && segs.len() == 1
                     && segs[0] == "mcp_servers"
-                    && toml_inline_table_has_key(rhs, "fastsh")
+                    && toml_inline_table_has_key(rhs, "nitrosh")
                 {
                     return true;
                 }
@@ -5336,7 +5371,7 @@ fn has_codex_fastsh_section(toml: &str) -> bool {
     false
 }
 
-fn strip_codex_fastsh_section(toml: &str) -> (String, bool) {
+fn strip_codex_nitrosh_section(toml: &str) -> (String, bool) {
     let clean = strip_bom(toml);
     let mut kept = Vec::new();
     let mut section = CodexSection::Root;
@@ -5355,11 +5390,11 @@ fn strip_codex_fastsh_section(toml: &str) -> (String, bool) {
         if scan.multiline == MultilineDelim::None && scan.bracket_depth == 0 {
             if let Some(sec) = parse_toml_section_header(line) {
                 section = sec;
-                if matches!(sec, CodexSection::FastshMain | CodexSection::FastshSubtable) {
+                if matches!(sec, CodexSection::NitroshMain | CodexSection::NitroshSubtable) {
                     removed = true;
                     continue;
                 }
-            } else if toml_key_segments(line).is_some_and(|segs| is_codex_fastsh_key(section, &segs)) {
+            } else if toml_key_segments(line).is_some_and(|segs| is_codex_nitrosh_key(section, &segs)) {
                 removed = true;
                 update_toml_scan_state(line, &mut scan);
                 if scan.multiline != MultilineDelim::None || scan.bracket_depth > 0 {
@@ -5368,7 +5403,7 @@ fn strip_codex_fastsh_section(toml: &str) -> (String, bool) {
                 continue;
             }
         }
-        if !matches!(section, CodexSection::FastshMain | CodexSection::FastshSubtable) {
+        if !matches!(section, CodexSection::NitroshMain | CodexSection::NitroshSubtable) {
             kept.push(line);
         }
         update_toml_scan_state(line, &mut scan);
@@ -5442,7 +5477,7 @@ fn upsert_codex_toml_config(path: &Path, command: &Path, args: &[String]) -> Res
             if let Some(sec) = parse_toml_section_header(line) {
                 section = sec;
                 out_lines.push(line.to_string());
-                if sec == CodexSection::FastshMain {
+                if sec == CodexSection::NitroshMain {
                     found_main = true;
                     emitted_main_keys = true;
                     out_lines.push(cmd_line.clone());
@@ -5467,14 +5502,14 @@ fn upsert_codex_toml_config(path: &Path, command: &Path, args: &[String]) -> Res
                         None => {}
                     }
                 }
-                if is_codex_fastsh_key(section, &segs) {
+                if is_codex_nitrosh_key(section, &segs) {
                     update_toml_scan_state(line, &mut scan);
                     if scan.multiline != MultilineDelim::None || scan.bracket_depth > 0 {
                         skipping_stmt = true;
                     }
                     continue;
                 }
-                if section == CodexSection::FastshMain
+                if section == CodexSection::NitroshMain
                     && segs.len() == 1
                     && matches!(segs[0].as_str(), "command" | "args")
                 {
@@ -5497,7 +5532,7 @@ fn upsert_codex_toml_config(path: &Path, command: &Path, args: &[String]) -> Res
         if !out_lines.is_empty() {
             out_lines.push(String::new());
         }
-        out_lines.push("[mcp_servers.fastsh]".to_string());
+        out_lines.push("[mcp_servers.nitrosh]".to_string());
         out_lines.push(cmd_line);
         out_lines.push(args_line);
     }
@@ -5514,10 +5549,10 @@ fn upsert_codex_toml_config(path: &Path, command: &Path, args: &[String]) -> Res
 
 fn remove_codex_toml_config(path: &Path) -> Result<bool, String> {
     let existing = fs::read_to_string(path).map_err(|e| format!("read error: {e}"))?;
-    let (cleaned, removed) = strip_codex_fastsh_section(&existing);
+    let (cleaned, removed) = strip_codex_nitrosh_section(&existing);
     if !removed {
-        if has_codex_fastsh_section(&existing) {
-            return Err("unsupported non-empty inline TOML table `mcp_servers = {...}` (remove `fastsh` manually)".to_string());
+        if has_codex_nitrosh_section(&existing) {
+            return Err("unsupported non-empty inline TOML table `mcp_servers = {...}` (remove `nitrosh` manually)".to_string());
         }
         return Ok(false);
     }
@@ -5532,7 +5567,7 @@ mod tests {
 
     fn temp_homes(tag: &str) -> (PathBuf, HomePaths) {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_install_test_{}_{}",
+            "nitrosh_install_test_{}_{}",
             tag,
             std::process::id()
         ));
@@ -5584,7 +5619,7 @@ mod tests {
         let out = run_install_with_paths(&homes, &src_exe, true, None).unwrap();
         assert!(out.contains("dry-run"));
         assert!(out.contains("Antigravity"));
-        assert!(!homes.local_appdata.join("fastsh").join("fastsh.exe").exists());
+        assert!(!default_install_exe(&homes).exists());
         assert_eq!(fs::read_to_string(&agy_cfg).unwrap(), orig);
         let _ = fs::remove_dir_all(&base);
     }
@@ -5628,39 +5663,39 @@ mod tests {
         assert!(out.contains("Claude Code"));
         assert!(out.contains("Cursor"));
         assert!(out.contains("Codex CLI"));
-        assert!(homes.local_appdata.join("fastsh").join("fastsh.exe").is_file());
+        assert!(default_install_exe(&homes).is_file());
 
         // Check backup created and Roblox_Studio preserved
-        assert!(agy_dir.join("mcp_config.json.fastsh.bak").is_file());
+        assert!(agy_dir.join("mcp_config.json.nitrosh.bak").is_file());
         let agy_json: Value = serde_json::from_str(&fs::read_to_string(&agy_cfg).unwrap()).unwrap();
         assert!(agy_json["mcpServers"]["Roblox_Studio"].is_object());
-        assert_eq!(agy_json["mcpServers"]["fastsh"]["args"][0], "mcp");
-        assert_eq!(agy_json["mcpServers"]["fastsh"]["args"][1], "--root");
-        assert_eq!(agy_json["mcpServers"]["fastsh"]["args"][2], root_str);
+        assert_eq!(agy_json["mcpServers"]["nitrosh"]["args"][0], "mcp");
+        assert_eq!(agy_json["mcpServers"]["nitrosh"]["args"][1], "--root");
+        assert_eq!(agy_json["mcpServers"]["nitrosh"]["args"][2], root_str);
 
         // Check Claude Code kept numStartups
         let claude_json: Value = serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
         assert_eq!(claude_json["numStartups"], 5);
-        assert!(claude_json["mcpServers"]["fastsh"].is_object());
+        assert!(claude_json["mcpServers"]["nitrosh"].is_object());
 
         // Check Codex preserved comment + other server
         let codex_txt = fs::read_to_string(&codex_cfg).unwrap();
         assert!(codex_txt.contains("# User comment"));
         assert!(codex_txt.contains("[mcp_servers.other]"));
-        assert!(codex_txt.contains("[mcp_servers.fastsh]"));
+        assert!(codex_txt.contains("[mcp_servers.nitrosh]"));
 
-        // Uninstall removes ONLY fastsh
+        // Uninstall removes ONLY nitrosh
         let uout = run_uninstall_with_paths(&homes, false).unwrap();
-        assert!(uout.contains("removed fastsh"));
+        assert!(uout.contains("removed nitrosh"));
 
         let agy_after: Value = serde_json::from_str(&fs::read_to_string(&agy_cfg).unwrap()).unwrap();
         assert!(agy_after["mcpServers"]["Roblox_Studio"].is_object());
-        assert!(agy_after["mcpServers"].get("fastsh").is_none());
+        assert!(agy_after["mcpServers"].get("nitrosh").is_none());
 
         let codex_after = fs::read_to_string(&codex_cfg).unwrap();
         assert!(codex_after.contains("# User comment"));
         assert!(codex_after.contains("[mcp_servers.other]"));
-        assert!(!codex_after.contains("[mcp_servers.fastsh]"));
+        assert!(!codex_after.contains("[mcp_servers.nitrosh]"));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -5672,7 +5707,7 @@ mod tests {
         let claude_cfg = homes.user_profile.join(".claude.json");
         fs::write(
             &claude_cfg,
-            "\u{FEFF}{\"mcpServers\":{\"fastsh\":{\"command\":\"old.exe\",\"args\":[\"mcp\"],\"env\":{\"CUSTOM\":\"1\"}}}}",
+            "\u{FEFF}{\"mcpServers\":{\"nitrosh\":{\"command\":\"old.exe\",\"args\":[\"mcp\"],\"env\":{\"CUSTOM\":\"1\"}}}}",
         )
         .unwrap();
 
@@ -5681,7 +5716,7 @@ mod tests {
         let codex_cfg = codex_dir.join("config.toml");
         fs::write(
             &codex_cfg,
-            "\u{FEFF}desc = \"\"\"\n[mcp_servers.fastsh]\n\"\"\"\n\n[mcp_servers.fastsh]\ncommand = 'old'\nargs = [\n  'mcp',\n]\ntool_timeout_sec = 90\n\n[mcp_servers.fastsh.env]\nFOO = 'bar'\n",
+            "\u{FEFF}desc = \"\"\"\n[mcp_servers.nitrosh]\n\"\"\"\n\n[mcp_servers.nitrosh]\ncommand = 'old'\nargs = [\n  'mcp',\n]\ntool_timeout_sec = 90\n\n[mcp_servers.nitrosh.env]\nFOO = 'bar'\n",
         )
         .unwrap();
 
@@ -5693,27 +5728,27 @@ mod tests {
 
         let src_exe = std::env::current_exe().unwrap();
         let out = run_install_with_opts(&homes, &src_exe, false, None, true, false).unwrap();
-        assert!(out.contains("fastsh.md"));
+        assert!(out.contains("nitrosh.md"));
 
-        // Subkey `env` in JSON fastsh entry must be preserved
+        // Subkey `env` in JSON nitrosh entry must be preserved
         let cj: Value = serde_json::from_str(strip_bom(&fs::read_to_string(&claude_cfg).unwrap())).unwrap();
-        assert_eq!(cj["mcpServers"]["fastsh"]["env"]["CUSTOM"], "1");
+        assert_eq!(cj["mcpServers"]["nitrosh"]["env"]["CUSTOM"], "1");
 
-        // Codex multiline desc kept, tool_timeout_sec kept, and [mcp_servers.fastsh.env] kept
+        // Codex multiline desc kept, tool_timeout_sec kept, and [mcp_servers.nitrosh.env] kept
         let codex_txt = fs::read_to_string(&codex_cfg).unwrap();
         assert!(codex_txt.contains("tool_timeout_sec = 90"));
-        assert!(codex_txt.contains("[mcp_servers.fastsh.env]"));
+        assert!(codex_txt.contains("[mcp_servers.nitrosh.env]"));
         assert!(codex_txt.contains("FOO = 'bar'"));
         assert!(codex_txt.contains("desc = \"\"\""));
 
-        let claude_rule = homes.user_profile.join(".claude").join("rules").join("fastsh.md");
-        let agy_config_rule = agy_dir.join("rules").join("fastsh.md");
-        let agy_skill_dir = agy_dir.join("skills").join("fastsh");
+        let claude_rule = homes.user_profile.join(".claude").join("rules").join("nitrosh.md");
+        let agy_config_rule = agy_dir.join("rules").join("nitrosh.md");
+        let agy_skill_dir = agy_dir.join("skills").join("nitrosh");
         let agy_skill = agy_skill_dir.join("SKILL.md");
         assert!(claude_rule.is_file());
         assert!(agy_config_rule.is_file());
         assert!(agy_skill.is_file());
-        assert!(!agy_ide_dir.join("global_workflows").join("fastsh.md").exists());
+        assert!(!agy_ide_dir.join("global_workflows").join("nitrosh.md").exists());
 
         let uout = run_uninstall_with_paths(&homes, false).unwrap();
         assert!(uout.contains("removed"));
@@ -5723,7 +5758,7 @@ mod tests {
         assert!(!agy_skill_dir.exists());
         let codex_after = fs::read_to_string(&codex_cfg).unwrap();
         assert!(codex_after.contains("desc = \"\"\""));
-        assert!(!codex_after.contains("[mcp_servers.fastsh.env]"));
+        assert!(!codex_after.contains("[mcp_servers.nitrosh.env]"));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -5784,7 +5819,7 @@ mod tests {
 
         let agy_self = evaluate_pre_tool_use_hook_with_homes(
             HookHost::Antigravity,
-            r#"{"toolCall":{"name":"run_command","args":{"CommandLine":".\\fastsh.exe install --with-rules"}}}"#,
+            r#"{"toolCall":{"name":"run_command","args":{"CommandLine":".\\nitrosh.exe install --with-rules"}}}"#,
             Some(&homes),
         );
         assert_eq!(agy_self, r#"{"decision":"ask"}"#);
@@ -5815,7 +5850,7 @@ mod tests {
 
         let cc_allow = evaluate_pre_tool_use_hook_with_homes(
             HookHost::ClaudeCode,
-            r#"{"tool_name":"Bash","tool_input":{"command":"fastsh install --with-rules"}}"#,
+            r#"{"tool_name":"Bash","tool_input":{"command":"nitrosh install --with-rules"}}"#,
             Some(&homes),
         );
         assert_eq!(cc_allow, "{}");
@@ -5856,7 +5891,7 @@ mod tests {
     }
 
     #[test]
-    fn install_with_rules_writes_always_on_rules_and_hooks_and_uninstall_cleans_only_fastsh() {
+    fn install_with_rules_writes_always_on_rules_and_hooks_and_uninstall_cleans_only_nitrosh() {
         let (base, homes) = temp_homes("hooks_roundtrip");
         let agy_cfg_dir = homes.user_profile.join(".gemini").join("config");
         let claude_dir = homes.user_profile.join(".claude");
@@ -5887,23 +5922,23 @@ mod tests {
         assert!(!no_hooks_out.contains("Enforcement Hooks:"));
         let agy_hooks_before: Value =
             serde_json::from_str(&fs::read_to_string(&agy_hooks_path).unwrap()).unwrap();
-        assert!(agy_hooks_before.get("fastsh-enforce").is_none());
+        assert!(agy_hooks_before.get("nitrosh-enforce").is_none());
 
         // Full --with-rules writes always_on rules and hooks while preserving existing hooks
         let out = run_install_with_opts(&homes, &src_exe, false, None, true, false).unwrap();
         assert!(out.contains("Enforcement Hooks:"));
 
-        let agy_rule = fs::read_to_string(agy_cfg_dir.join("rules").join("fastsh.md")).unwrap();
+        let agy_rule = fs::read_to_string(agy_cfg_dir.join("rules").join("nitrosh.md")).unwrap();
         assert!(agy_rule.contains("trigger: always_on"));
 
         let agy_hooks: Value =
             serde_json::from_str(&fs::read_to_string(&agy_hooks_path).unwrap()).unwrap();
         assert!(agy_hooks.get("user-lint").is_some());
         assert_eq!(
-            agy_hooks["fastsh-enforce"]["PreToolUse"][0]["matcher"],
+            agy_hooks["nitrosh-enforce"]["PreToolUse"][0]["matcher"],
             "run_command"
         );
-        let agy_cmd = agy_hooks["fastsh-enforce"]["PreToolUse"][0]["hooks"][0]["command"]
+        let agy_cmd = agy_hooks["nitrosh-enforce"]["PreToolUse"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap();
         assert!(agy_cmd.contains("hook antigravity"));
@@ -5915,14 +5950,14 @@ mod tests {
         let pre_arr = cc_settings["hooks"]["PreToolUse"].as_array().unwrap();
         assert_eq!(pre_arr.len(), 2);
 
-        // Uninstall strips ONLY fastsh rules & hooks
+        // Uninstall strips ONLY nitrosh rules & hooks
         let uout = run_uninstall_with_paths(&homes, false).unwrap();
         assert!(uout.contains("Enforcement Hooks:"));
 
         let agy_after: Value =
             serde_json::from_str(&fs::read_to_string(&agy_hooks_path).unwrap()).unwrap();
         assert!(agy_after.get("user-lint").is_some());
-        assert!(agy_after.get("fastsh-enforce").is_none());
+        assert!(agy_after.get("nitrosh-enforce").is_none());
 
         let cc_after: Value =
             serde_json::from_str(&fs::read_to_string(&cc_settings_path).unwrap()).unwrap();
@@ -5973,7 +6008,7 @@ mod tests {
         let codex_cfg = codex_dir.join("config.toml");
         fs::write(
             &codex_cfg,
-            "mcp_servers.fastsh.command = 'root-old.exe'\n\n[mcp_servers]\nfastsh.command = 'table-old.exe'\nfastsh.args = ['mcp']\nother = { command = 'keep' }\n",
+            "mcp_servers.nitrosh.command = 'root-old.exe'\n\n[mcp_servers]\nnitrosh.command = 'table-old.exe'\nnitrosh.args = ['mcp']\nother = { command = 'keep' }\n",
         )
         .unwrap();
 
@@ -5983,7 +6018,7 @@ mod tests {
         let cc_settings = claude_dir.join("settings.json");
         fs::write(
             &cc_settings,
-            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-custom-guard.sh"},{"type":"command","command":"\"C:/old/fastsh.exe\" hook claude-code"}]}]}}"#,
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"my-custom-guard.sh"},{"type":"command","command":"\"C:/old/nitrosh.exe\" hook claude-code"}]}]}}"#,
         )
         .unwrap();
 
@@ -6002,14 +6037,14 @@ mod tests {
         assert!(agy_cfg.is_file(), "Antigravity 2.0 must use ~/.gemini/config/mcp_config.json");
         for cfg in [&agy_cfg, &agy_ide_cfg] {
             let v: Value = serde_json::from_str(&fs::read_to_string(cfg).unwrap()).unwrap();
-            assert_eq!(v["mcpServers"]["fastsh"]["tools"]["run"]["eager"], true, "{v}");
+            assert_eq!(v["mcpServers"]["nitrosh"]["tools"]["run"]["eager"], true, "{v}");
         }
 
         let codex_after_inst = fs::read_to_string(&codex_cfg).unwrap();
         assert!(!codex_after_inst.contains("root-old.exe"));
         assert!(!codex_after_inst.contains("table-old.exe"));
         assert!(codex_after_inst.contains("other = { command = 'keep' }"));
-        assert_eq!(codex_after_inst.matches("[mcp_servers.fastsh]").count(), 1);
+        assert_eq!(codex_after_inst.matches("[mcp_servers.nitrosh]").count(), 1);
 
         let cc_val: Value = serde_json::from_str(&fs::read_to_string(&cc_settings).unwrap()).unwrap();
         let hooks_arr = cc_val["hooks"]["PreToolUse"][0]["hooks"].as_array().unwrap();
@@ -6019,7 +6054,7 @@ mod tests {
 
         run_uninstall_with_paths(&homes, false).unwrap();
         let codex_after_un = fs::read_to_string(&codex_cfg).unwrap();
-        assert!(!codex_after_un.contains("fastsh"));
+        assert!(!codex_after_un.contains("nitrosh"));
         assert!(codex_after_un.contains("other = { command = 'keep' }"));
 
         let cc_after_un: Value = serde_json::from_str(&fs::read_to_string(&cc_settings).unwrap()).unwrap();
@@ -6042,7 +6077,7 @@ mod tests {
         let zcode_cfg = zcode_cli.join("config.json");
         fs::write(
             &zcode_cfg,
-            r#"{"theme":"dark","mcp":{"servers":{"other":{"type":"stdio","command":"node","enabled":true},"fastsh":{"env":{"FOO":"bar"}}}},"hooks":{"PreToolUse":[],"events":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"process","command":"user-check"}]}]}}}"#,
+            r#"{"theme":"dark","mcp":{"servers":{"other":{"type":"stdio","command":"node","enabled":true},"nitrosh":{"env":{"FOO":"bar"}}}},"hooks":{"PreToolUse":[],"events":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"process","command":"user-check"}]}]}}}"#,
         )
         .unwrap();
         let zcode_rules = zcode_dir.join("AGENTS.md");
@@ -6067,7 +6102,7 @@ mod tests {
 
         let src_exe = std::env::current_exe().unwrap();
 
-        // --no-hooks skips ZCode hook & DSH fastsh-guard.mjs.
+        // --no-hooks skips ZCode hook & DSH nitrosh-guard.mjs.
         let no_hooks = run_install_with_opts(&homes, &src_exe, false, None, true, true).unwrap();
         assert!(!no_hooks.contains("Enforcement Hooks:"));
         assert!(!dsh_guard_path(&dsh_web).exists());
@@ -6079,13 +6114,13 @@ mod tests {
         assert!(inst.contains("Enforcement Hooks:"));
 
         // Verify ZCode config, backup, rules, and hook.
-        assert!(zcode_cfg.with_file_name("config.json.fastsh.bak").is_file());
+        assert!(zcode_cfg.with_file_name("config.json.nitrosh.bak").is_file());
         let zc: Value = serde_json::from_str(&fs::read_to_string(&zcode_cfg).unwrap()).unwrap();
         assert_eq!(zc["theme"], "dark");
         assert_eq!(zc["mcp"]["servers"]["other"]["command"], "node");
-        assert_eq!(zc["mcp"]["servers"]["fastsh"]["type"], "stdio");
-        assert_eq!(zc["mcp"]["servers"]["fastsh"]["enabled"], true);
-        assert_eq!(zc["mcp"]["servers"]["fastsh"]["env"]["FOO"], "bar");
+        assert_eq!(zc["mcp"]["servers"]["nitrosh"]["type"], "stdio");
+        assert_eq!(zc["mcp"]["servers"]["nitrosh"]["enabled"], true);
+        assert_eq!(zc["mcp"]["servers"]["nitrosh"]["env"]["FOO"], "bar");
         assert_eq!(zc["hooks"]["enabled"], true);
         let zc_pre = zc["hooks"]["events"]["PreToolUse"].as_array().unwrap();
         assert_eq!(zc_pre.len(), 2);
@@ -6125,9 +6160,9 @@ mod tests {
         for p in [&dsh_web, &dsh_tui, &dsh_headless] {
             let txt = fs::read_to_string(p).unwrap();
             assert!(txt.contains(DSH_MCP_START), "{txt}");
-            assert!(txt.contains("id: mcp-fastsh"), "{txt}");
+            assert!(txt.contains("id: mcp-nitrosh"), "{txt}");
             assert!(txt.contains(DSH_HOOK_START), "{txt}");
-            assert!(txt.contains("name: './fastsh-guard.mjs'"), "{txt}");
+            assert!(txt.contains("name: './nitrosh-guard.mjs'"), "{txt}");
             assert!(dsh_guard_path(p).is_file());
         }
         let tui_txt = fs::read_to_string(&dsh_tui).unwrap();
@@ -6137,7 +6172,7 @@ mod tests {
         assert!(!web_txt.lines().any(|l| l.trim() == "[]"));
 
         let dsh_rules = dsh_dir.join("AGENTS.md");
-        assert!(fs::read_to_string(&dsh_rules).unwrap().contains("mcp__fastsh__run"));
+        assert!(fs::read_to_string(&dsh_rules).unwrap().contains("mcp__nitrosh__run"));
 
         // Verify uninstall restores clean state.
         let un = run_uninstall_with_paths(&homes, false).unwrap();
@@ -6154,7 +6189,7 @@ mod tests {
         );
 
         let zc_after: Value = serde_json::from_str(&fs::read_to_string(&zcode_cfg).unwrap()).unwrap();
-        assert!(zc_after["mcp"]["servers"].get("fastsh").is_none());
+        assert!(zc_after["mcp"]["servers"].get("nitrosh").is_none());
         assert_eq!(zc_after["mcp"]["servers"]["other"]["command"], "node");
         assert_eq!(zc_after["hooks"]["events"]["PreToolUse"].as_array().unwrap().len(), 1);
         assert_eq!(fs::read_to_string(&zcode_rules).unwrap(), "# User ZCode Rules\nKeep clean.\n");
@@ -6164,8 +6199,8 @@ mod tests {
         for p in [&dsh_web, &dsh_tui, &dsh_headless] {
             assert!(!dsh_guard_path(p).exists());
             let after = fs::read_to_string(p).unwrap();
-            assert!(!after.contains("mcp-fastsh"), "{after}");
-            assert!(!after.contains("fastsh-guard"), "{after}");
+            assert!(!after.contains("mcp-nitrosh"), "{after}");
+            assert!(!after.contains("nitrosh-guard"), "{after}");
         }
         let web_after = fs::read_to_string(&dsh_web).unwrap();
         assert!(web_after.contains("# header comment"));
@@ -6225,8 +6260,8 @@ mod tests {
         let orig_grok_rules = "# My Grok Global Rules\nKeep concise.\n";
         fs::write(&grok_rules, orig_grok_rules).unwrap();
 
-        // 2. Hermes with siblings before & after `fastsh:`, comment above sibling,
-        // nested `env:` + blank line inside `fastsh:`, another `tools:\n  fastsh:` section,
+        // 2. Hermes with siblings before & after `nitrosh:`, comment above sibling,
+        // nested `env:` + blank line inside `nitrosh:`, another `tools:\n  nitrosh:` section,
         // and trailing `model:` section below `mcp_servers:`.
         fs::create_dir_all(&homes.hermes_home).unwrap();
         let hermes_cfg = homes.hermes_home.join("config.yaml");
@@ -6235,8 +6270,8 @@ mod tests {
 mcp_servers: # keep header comment
   github:
     command: npx
-  fastsh:
-    command: old_fastsh.exe
+  nitrosh:
+    command: old_nitrosh.exe
     args:
       - mcp
 
@@ -6248,7 +6283,7 @@ mcp_servers: # keep header comment
     args: ['-y', '@modelcontextprotocol/server-filesystem']
 
 tools:
-  fastsh:
+  nitrosh:
     enabled: true
 
 model:
@@ -6264,65 +6299,65 @@ model:
         assert!(out1.contains("AGENTS.md") && out1.contains("SOUL.md"), "out1: {out1}");
 
         let grok_after_install = fs::read_to_string(&grok_cfg).unwrap();
-        assert!(grok_after_install.contains("[mcp_servers.fastsh]"));
+        assert!(grok_after_install.contains("[mcp_servers.nitrosh]"));
         assert!(grok_after_install.contains("[mcp_servers.other]"));
         assert!(grok_after_install.contains("# grok user comment"));
         assert!(fs::read_to_string(&grok_rules).unwrap().contains(RULE_BLOCK_START));
         assert!(fs::read_to_string(&hermes_soul).unwrap().contains(RULE_BLOCK_START));
 
         let hermes_after_install = fs::read_to_string(&hermes_cfg).unwrap();
-        assert!(has_yaml_map_entry(&hermes_after_install, "mcp_servers", "fastsh"));
+        assert!(has_yaml_map_entry(&hermes_after_install, "mcp_servers", "nitrosh"));
         assert!(hermes_after_install.contains("mcp_servers: # keep header comment"));
         assert!(hermes_after_install.contains("github:\n    command: npx"));
         assert!(hermes_after_install.contains("# local fs server\n  filesystem:"));
-        assert!(hermes_after_install.contains("tools:\n  fastsh:\n    enabled: true"));
+        assert!(hermes_after_install.contains("tools:\n  nitrosh:\n    enabled: true"));
         assert!(hermes_after_install.contains("model:\n  default: x"));
-        assert!(!hermes_after_install.contains("old_fastsh.exe"));
+        assert!(!hermes_after_install.contains("old_nitrosh.exe"));
         assert!(!hermes_after_install.contains("KEEP_SCOPE_CHECK"));
 
         // Reinstall twice is byte-for-byte idempotent on Hermes YAML
         run_install_with_opts(&homes, &exe, false, None, true, false).unwrap();
         assert_eq!(fs::read_to_string(&hermes_cfg).unwrap(), hermes_after_install);
 
-        // Uninstall removes ONLY `fastsh` + marked rule blocks; siblings, comments, tools.fastsh, and model survive
+        // Uninstall removes ONLY `nitrosh` + marked rule blocks; siblings, comments, tools.nitrosh, and model survive
         run_uninstall_with_paths(&homes, false).unwrap();
         let grok_after_uninstall = fs::read_to_string(&grok_cfg).unwrap();
-        assert!(!grok_after_uninstall.contains("[mcp_servers.fastsh]"));
+        assert!(!grok_after_uninstall.contains("[mcp_servers.nitrosh]"));
         assert!(grok_after_uninstall.contains("[mcp_servers.other]"));
         assert_eq!(fs::read_to_string(&grok_rules).unwrap(), orig_grok_rules);
         assert_eq!(fs::read_to_string(&hermes_soul).unwrap(), orig_soul);
 
         let hermes_after_uninstall = fs::read_to_string(&hermes_cfg).unwrap();
-        assert!(!has_yaml_map_entry(&hermes_after_uninstall, "mcp_servers", "fastsh"));
+        assert!(!has_yaml_map_entry(&hermes_after_uninstall, "mcp_servers", "nitrosh"));
         assert!(hermes_after_uninstall.contains("github:\n    command: npx"));
         assert!(hermes_after_uninstall.contains("# local fs server\n  filesystem:"));
-        assert!(hermes_after_uninstall.contains("tools:\n  fastsh:\n    enabled: true"));
+        assert!(hermes_after_uninstall.contains("tools:\n  nitrosh:\n    enabled: true"));
         assert!(hermes_after_uninstall.contains("model:\n  default: x"));
 
         // 3. Empty `mcp_servers: {} # keep` + trailing section -> expand -> remove restores `{}`
         let empty_map_cfg = homes.hermes_home.join("empty_map.yaml");
         let empty_src = "mcp_servers: {} # keep\n\nmodel:\n  default: x\n";
         fs::write(&empty_map_cfg, empty_src).unwrap();
-        upsert_yaml_map_entry(&empty_map_cfg, "mcp_servers", "fastsh", &exe, &["mcp".into()]).unwrap();
+        upsert_yaml_map_entry(&empty_map_cfg, "mcp_servers", "nitrosh", &exe, &["mcp".into()]).unwrap();
         let empty_installed = fs::read_to_string(&empty_map_cfg).unwrap();
-        assert!(empty_installed.contains("mcp_servers: # keep\n  fastsh:\n"));
+        assert!(empty_installed.contains("mcp_servers: # keep\n  nitrosh:\n"));
         assert!(empty_installed.contains("model:\n  default: x"));
-        assert!(remove_yaml_map_entry(&empty_map_cfg, "mcp_servers", "fastsh").unwrap());
+        assert!(remove_yaml_map_entry(&empty_map_cfg, "mcp_servers", "nitrosh").unwrap());
         assert_eq!(fs::read_to_string(&empty_map_cfg).unwrap(), empty_src);
 
         // 4. 4-space child indentation matches existing siblings cleanly
         let four_space_cfg = homes.hermes_home.join("four_space.yaml");
         fs::write(&four_space_cfg, "mcp_servers:\n    github:\n        command: npx\n\nmodel:\n    default: x\n").unwrap();
-        upsert_yaml_map_entry(&four_space_cfg, "mcp_servers", "fastsh", &exe, &["mcp".into()]).unwrap();
+        upsert_yaml_map_entry(&four_space_cfg, "mcp_servers", "nitrosh", &exe, &["mcp".into()]).unwrap();
         let four_txt = fs::read_to_string(&four_space_cfg).unwrap();
-        assert!(four_txt.contains("    github:\n        command: npx\n    fastsh:\n      command:"), "four_txt:\n{four_txt}");
+        assert!(four_txt.contains("    github:\n        command: npx\n    nitrosh:\n      command:"), "four_txt:\n{four_txt}");
         assert!(four_txt.contains("model:\n    default: x"));
 
         // 5. Non-empty inline flow mapping fails loudly without modifying or backing up file
         let flow_cfg = homes.hermes_home.join("flow.yaml");
         let flow_src = "mcp_servers: { github: { command: npx } }\n";
         fs::write(&flow_cfg, flow_src).unwrap();
-        let flow_res = upsert_yaml_map_entry(&flow_cfg, "mcp_servers", "fastsh", &exe, &["mcp".into()]);
+        let flow_res = upsert_yaml_map_entry(&flow_cfg, "mcp_servers", "nitrosh", &exe, &["mcp".into()]);
         assert!(flow_res.is_err());
         assert_eq!(fs::read_to_string(&flow_cfg).unwrap(), flow_src);
 
@@ -6359,7 +6394,7 @@ model:
         let orig_oc_rules = "# OpenCode rules\nStay concise.\n";
         fs::write(&oc_rules, orig_oc_rules).unwrap();
 
-        // 2. Muse fresh `{}` -> adds schema_version: 1 + TypedStdio fastsh
+        // 2. Muse fresh `{}` -> adds schema_version: 1 + TypedStdio nitrosh
         let muse_dir = homes.xdg_config.join("muse");
         fs::create_dir_all(&muse_dir).unwrap();
         let muse_cfg = muse_dir.join("settings.json");
@@ -6369,7 +6404,7 @@ model:
         assert!(out.contains("OpenCode") && out.contains("Muse"), "out: {out}");
         assert!(out.contains("AGENTS.md"), "out: {out}");
         assert!(!oc_dir.join("opencode.json").exists(), "should update existing opencode.jsonc");
-        assert!(oc_dir.join("opencode.jsonc.fastsh.bak").is_file());
+        assert!(oc_dir.join("opencode.jsonc.nitrosh.bak").is_file());
 
         let oc_raw = fs::read_to_string(&oc_jsonc).unwrap();
         assert!(
@@ -6383,27 +6418,27 @@ model:
         let oc_val = parse_json_str(&oc_raw).unwrap();
         assert_eq!(oc_val["$schema"], "https://opencode.ai/config.json");
         assert_eq!(oc_val["mcp"]["servers"]["github"]["type"], "local");
-        let oc_fastsh = oc_val["mcp"]["servers"]["fastsh"].as_object().unwrap();
-        assert_eq!(oc_fastsh["type"], "local");
-        let cmd_arr = oc_fastsh["command"].as_array().unwrap();
+        let oc_nitrosh = oc_val["mcp"]["servers"]["nitrosh"].as_object().unwrap();
+        assert_eq!(oc_nitrosh["type"], "local");
+        let cmd_arr = oc_nitrosh["command"].as_array().unwrap();
         assert_eq!(cmd_arr.last().unwrap(), "mcp");
-        assert!(!oc_fastsh.contains_key("args"));
-        assert!(!oc_fastsh.contains_key("enabled"));
+        assert!(!oc_nitrosh.contains_key("args"));
+        assert!(!oc_nitrosh.contains_key("enabled"));
         assert!(fs::read_to_string(&oc_rules).unwrap().contains(RULE_BLOCK_START));
 
         // OpenCode `disabled: true` is treated as unconfigured, and reinstall clears it while preserving comments
-        let fastsh_pos = oc_raw.rfind("\"fastsh\"").unwrap();
+        let nitrosh_pos = oc_raw.rfind("\"nitrosh\"").unwrap();
         let disabled_raw = format!(
             "{}{}",
-            &oc_raw[..fastsh_pos],
-            oc_raw[fastsh_pos..].replacen(
+            &oc_raw[..nitrosh_pos],
+            oc_raw[nitrosh_pos..].replacen(
                 "\"type\": \"local\"",
                 "\"disabled\": true,\n        \"type\": \"local\"",
                 1
             )
         );
         fs::write(&oc_jsonc, &disabled_raw).unwrap();
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             &fs::read_to_string(&oc_jsonc).unwrap(),
             &["mcp", "servers"],
             JsonServerShape::LocalArgv
@@ -6413,12 +6448,12 @@ model:
         assert!(re_enabled_raw.contains("// Global OpenCode config"));
         assert!(re_enabled_raw.contains("/* existing servers */"));
         let re_enabled_oc = parse_json_str(&re_enabled_raw).unwrap();
-        assert!(re_enabled_oc["mcp"]["servers"]["fastsh"].get("disabled").is_none());
+        assert!(re_enabled_oc["mcp"]["servers"]["nitrosh"].get("disabled").is_none());
 
         let muse_val: Value = serde_json::from_str(&fs::read_to_string(&muse_cfg).unwrap()).unwrap();
         assert_eq!(muse_val["schema_version"], 1);
-        assert_eq!(muse_val["mcpServers"]["fastsh"]["type"], "stdio");
-        assert_eq!(muse_val["mcpServers"]["fastsh"]["enabled"], true);
+        assert_eq!(muse_val["mcpServers"]["nitrosh"]["type"], "stdio");
+        assert_eq!(muse_val["mcpServers"]["nitrosh"]["enabled"], true);
 
         // Existing Muse schema_version: 2 + sibling server survive install/uninstall; JSONC comments survive uninstall
         run_uninstall_with_paths(&homes, false).unwrap();
@@ -6432,7 +6467,7 @@ model:
             "block comment must survive uninstall:\n{oc_after_raw}"
         );
         let oc_after = parse_json_str(&oc_after_raw).unwrap();
-        assert!(oc_after["mcp"]["servers"].get("fastsh").is_none());
+        assert!(oc_after["mcp"]["servers"].get("nitrosh").is_none());
         assert_eq!(oc_after["mcp"]["servers"]["github"]["type"], "local");
         assert_eq!(fs::read_to_string(&oc_rules).unwrap(), orig_oc_rules);
 
@@ -6441,11 +6476,11 @@ model:
         run_install_with_opts(&homes, &exe, false, None, false, false).unwrap();
         let muse_v2_installed: Value = serde_json::from_str(&fs::read_to_string(&muse_cfg).unwrap()).unwrap();
         assert_eq!(muse_v2_installed["schema_version"], 2);
-        assert!(muse_v2_installed["mcpServers"]["fastsh"].is_object());
+        assert!(muse_v2_installed["mcpServers"]["nitrosh"].is_object());
         run_uninstall_with_paths(&homes, false).unwrap();
         let muse_v2_after: Value = serde_json::from_str(&fs::read_to_string(&muse_cfg).unwrap()).unwrap();
         assert_eq!(muse_v2_after["schema_version"], 2);
-        assert!(muse_v2_after["mcpServers"].get("fastsh").is_none());
+        assert!(muse_v2_after["mcpServers"].get("nitrosh").is_none());
         assert!(muse_v2_after["mcpServers"].get("other").is_some());
 
         // 3. OpenCode with existing `opencode.json` updates in place without creating `.jsonc`
@@ -6457,7 +6492,7 @@ model:
         run_install_with_opts(&homes2, &exe, false, None, false, false).unwrap();
         assert!(!oc_dir2.join("opencode.jsonc").exists());
         let oc2_val: Value = serde_json::from_str(&fs::read_to_string(&oc_json2).unwrap()).unwrap();
-        assert_eq!(oc2_val["mcp"]["servers"]["fastsh"]["type"], "local");
+        assert_eq!(oc2_val["mcp"]["servers"]["nitrosh"]["type"], "local");
 
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(&base2);
@@ -6491,12 +6526,12 @@ model:
         let exe = std::env::current_exe().unwrap();
         let dry_out = run_install_with_opts(&dry_homes, &exe, true, None, true, false).unwrap();
         assert!(dry_out.contains("dry-run") && dry_out.contains("Pi "), "{dry_out}");
-        assert!(dry_out.contains("fastsh-guard.ts"), "{dry_out}");
+        assert!(dry_out.contains("nitrosh-guard.ts"), "{dry_out}");
         assert_eq!(fs::read_to_string(&dry_cfg).unwrap(), orig_dry);
         assert!(!dry_pi.join("AGENTS.md").exists());
-        assert!(!dry_pi.join("extensions").join("fastsh-guard.ts").exists());
+        assert!(!dry_pi.join("extensions").join("nitrosh-guard.ts").exists());
 
-        // 2. Live install preserves sibling + writes rules & managed guard; uninstall removes only fastsh artifacts
+        // 2. Live install preserves sibling + writes rules & managed guard; uninstall removes only nitrosh artifacts
         let (base, homes) = temp_homes("pi_roundtrip");
         let pi_dir = homes.pi_agent_home.clone();
         fs::create_dir_all(&pi_dir).unwrap();
@@ -6511,29 +6546,29 @@ model:
         assert!(out.contains("Pi "), "out: {out}");
         let val: Value = serde_json::from_str(&fs::read_to_string(&pi_cfg).unwrap()).unwrap();
         assert!(val["mcpServers"]["magpie-artifacts"].is_object());
-        assert_eq!(val["mcpServers"]["fastsh"]["args"][0], "mcp");
-        assert!(pi_dir.join("mcp.json.fastsh.bak").is_file());
+        assert_eq!(val["mcpServers"]["nitrosh"]["args"][0], "mcp");
+        assert!(pi_dir.join("mcp.json.nitrosh.bak").is_file());
         let rules_body = fs::read_to_string(pi_dir.join("AGENTS.md")).unwrap();
-        assert!(rules_body.contains(RULE_BLOCK_START) && rules_body.contains("mcp__fastsh__run"));
-        let guard = pi_dir.join("extensions").join("fastsh-guard.ts");
+        assert!(rules_body.contains(RULE_BLOCK_START) && rules_body.contains("mcp__nitrosh__run"));
+        let guard = pi_dir.join("extensions").join("nitrosh-guard.ts");
         assert!(is_managed_file(&guard, MANAGED_JS_MARKER));
 
         // Idempotent reinstall
         run_install_with_opts(&homes, &exe, false, None, true, false).unwrap();
         let again: Value = serde_json::from_str(&fs::read_to_string(&pi_cfg).unwrap()).unwrap();
-        assert_eq!(again["mcpServers"]["fastsh"], val["mcpServers"]["fastsh"]);
+        assert_eq!(again["mcpServers"]["nitrosh"], val["mcpServers"]["nitrosh"]);
 
         let uout = run_uninstall_with_paths(&homes, false).unwrap();
         assert!(uout.contains("Pi "), "uout: {uout}");
         let after: Value = serde_json::from_str(&fs::read_to_string(&pi_cfg).unwrap()).unwrap();
-        assert!(after["mcpServers"].get("fastsh").is_none());
+        assert!(after["mcpServers"].get("nitrosh").is_none());
         assert!(after["mcpServers"]["magpie-artifacts"].is_object());
         assert!(!guard.exists());
         assert!(!has_marked_block(&pi_dir.join("AGENTS.md"), RULE_BLOCK_START));
 
         // 3. Existing user-owned extension is never overwritten on install and never deleted on uninstall
         let (user_base, user_homes) = temp_homes("pi_user_ext");
-        let user_guard = user_homes.pi_agent_home.join("extensions").join("fastsh-guard.ts");
+        let user_guard = user_homes.pi_agent_home.join("extensions").join("nitrosh-guard.ts");
         fs::create_dir_all(user_guard.parent().unwrap()).unwrap();
         let custom_src = "export default function mine() { return 'keep'; }\n";
         fs::write(&user_guard, custom_src).unwrap();
@@ -6543,7 +6578,7 @@ model:
         let ulive = run_install_with_opts(&user_homes, &exe, false, None, true, false).unwrap();
         assert!(ulive.contains("skipped") && ulive.contains("user-owned file"), "{ulive}");
         assert_eq!(fs::read_to_string(&user_guard).unwrap(), custom_src);
-        assert!(!user_guard.with_extension("ts.fastsh.bak").exists());
+        assert!(!user_guard.with_extension("ts.nitrosh.bak").exists());
 
         run_uninstall_with_paths(&user_homes, false).unwrap();
         assert_eq!(fs::read_to_string(&user_guard).unwrap(), custom_src);
@@ -6572,7 +6607,7 @@ model:
             "must not write Claude Code Bash hook when .claude.json is absent"
         );
         assert!(
-            !claude_dir.join("rules").join("fastsh.md").exists(),
+            !claude_dir.join("rules").join("nitrosh.md").exists(),
             "must not write Claude Code rules when .claude.json is absent"
         );
         assert!(
@@ -6643,7 +6678,7 @@ model:
         let after = fs::read_to_string(&empty_toml).unwrap();
         assert!(!after.contains("mcp_servers = {}"), "{after}");
         assert!(after.contains("# keep note"), "{after}");
-        assert!(after.contains("[mcp_servers.fastsh]"), "{after}");
+        assert!(after.contains("[mcp_servers.nitrosh]"), "{after}");
 
         // 2. Non-empty inline `mcp_servers = { ... }` -> rejected cleanly without backup or edit
         let non_empty = homes.user_profile.join("non_empty.toml");
@@ -6653,13 +6688,13 @@ model:
             .expect_err("non-empty inline TOML table must be rejected");
         assert!(err.contains("non-empty inline TOML table"), "{err}");
         assert_eq!(fs::read_to_string(&non_empty).unwrap(), orig);
-        assert!(!non_empty.with_extension("toml.fastsh.bak").exists());
+        assert!(!non_empty.with_extension("toml.nitrosh.bak").exists());
 
-        // 3. Non-empty inline `mcp_servers = { fastsh = { command = 'o.exe' } }` -> detected & rejected on remove
-        let has_f = homes.user_profile.join("inline_fastsh.toml");
-        let orig_f = "mcp_servers = { fastsh = { command = 'o.exe' } }\n";
+        // 3. Non-empty inline `mcp_servers = { nitrosh = { command = 'o.exe' } }` -> detected & rejected on remove
+        let has_f = homes.user_profile.join("inline_nitrosh.toml");
+        let orig_f = "mcp_servers = { nitrosh = { command = 'o.exe' } }\n";
         fs::write(&has_f, orig_f).unwrap();
-        assert!(has_codex_fastsh_section(orig_f));
+        assert!(has_codex_nitrosh_section(orig_f));
         assert!(remove_codex_toml_config(&has_f).is_err());
         assert_eq!(fs::read_to_string(&has_f).unwrap(), orig_f);
 
@@ -6675,14 +6710,14 @@ model:
         fs::create_dir_all(&dsh_web_dir).unwrap();
         let cordis = dsh_web_dir.join("cordis.patch.yml");
         fs::write(&cordis, "[]\n").unwrap();
-        let user_guard = dsh_web_dir.join("fastsh-guard.mjs");
+        let user_guard = dsh_web_dir.join("nitrosh-guard.mjs");
         let custom_js = "export const name = 'my-custom-guard';\n";
         fs::write(&user_guard, custom_js).unwrap();
 
         let out = run_install_with_opts(&homes, &exe, false, None, true, false).unwrap();
         assert!(out.contains("skipped") && out.contains("user-owned file"), "{out}");
         assert_eq!(fs::read_to_string(&user_guard).unwrap(), custom_js);
-        assert!(!fs::read_to_string(&cordis).unwrap().contains("fastsh-guard"));
+        assert!(!fs::read_to_string(&cordis).unwrap().contains("nitrosh-guard"));
 
         run_uninstall_with_paths(&homes, false).unwrap();
         assert_eq!(fs::read_to_string(&user_guard).unwrap(), custom_js);
@@ -6778,9 +6813,9 @@ model:
 
         // 1. With --no-hooks: rules must NOT mention `# allow-shell`
         run_install_with_opts(&homes, &exe, false, None, true, true).unwrap();
-        let agy_no_hooks = fs::read_to_string(agy_cfg_dir.join("rules").join("fastsh.md")).unwrap();
+        let agy_no_hooks = fs::read_to_string(agy_cfg_dir.join("rules").join("nitrosh.md")).unwrap();
         let cc_no_hooks =
-            fs::read_to_string(homes.user_profile.join(".claude").join("rules").join("fastsh.md"))
+            fs::read_to_string(homes.user_profile.join(".claude").join("rules").join("nitrosh.md"))
                 .unwrap();
         let grok_no_hooks = fs::read_to_string(grok_dir.join("AGENTS.md")).unwrap();
         let hermes_no_hooks = fs::read_to_string(homes.hermes_home.join("SOUL.md")).unwrap();
@@ -6793,7 +6828,7 @@ model:
             assert!(rule.contains("omits `total` header lines"), "{rule}");
             assert!(rule.contains("unsupported flag"), "{rule}");
             assert!(!rule.contains("$(("), "{rule}");
-            assert!(rule.contains("FASTSH_NO_BUILTIN"), "{rule}");
+            assert!(rule.contains("NITROSH_NO_BUILTIN"), "{rule}");
             assert!(rule.contains("compact: true"), "{rule}");
             assert!(rule.contains("max_output_bytes"), "{rule}");
         }
@@ -6801,9 +6836,9 @@ model:
 
         // 2. With hooks enabled (no_hooks = false): hooked hosts get `# allow-shell`, hookless hosts do NOT
         run_install_with_opts(&homes, &exe, false, None, true, false).unwrap();
-        let agy_with_hooks = fs::read_to_string(agy_cfg_dir.join("rules").join("fastsh.md")).unwrap();
+        let agy_with_hooks = fs::read_to_string(agy_cfg_dir.join("rules").join("nitrosh.md")).unwrap();
         let cc_with_hooks =
-            fs::read_to_string(homes.user_profile.join(".claude").join("rules").join("fastsh.md"))
+            fs::read_to_string(homes.user_profile.join(".claude").join("rules").join("nitrosh.md"))
                 .unwrap();
         let grok_with_hooks = fs::read_to_string(grok_dir.join("AGENTS.md")).unwrap();
         let hermes_with_hooks = fs::read_to_string(homes.hermes_home.join("SOUL.md")).unwrap();
@@ -6864,7 +6899,7 @@ model:
         assert!(dry_out.contains("Oh-My-Pi"), "{dry_out}");
         assert!(dry_out.contains("Pi"), "{dry_out}");
         assert!(!homes.omp_agent_home.join("AGENTS.md").exists());
-        assert!(!homes.omp_agent_home.join("extensions").join("fastsh-guard.ts").exists());
+        assert!(!homes.omp_agent_home.join("extensions").join("nitrosh-guard.ts").exists());
 
         // Live install wires both Pi and Oh-My-Pi independently
         run_install_with_opts(&homes, &exe, false, None, true, false).unwrap();
@@ -6872,33 +6907,33 @@ model:
         // OMP requires the typed stdio server shape; Pi uses the plain command/args shape.
         let omp_v: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(homes.omp_agent_home.join("mcp.json")).unwrap()).unwrap();
-        assert_eq!(omp_v["mcpServers"]["fastsh"]["type"], "stdio");
-        assert_eq!(omp_v["mcpServers"]["fastsh"]["enabled"], true);
+        assert_eq!(omp_v["mcpServers"]["nitrosh"]["type"], "stdio");
+        assert_eq!(omp_v["mcpServers"]["nitrosh"]["enabled"], true);
         assert!(omp_v["mcpServers"]["omp-tool"].is_object());
         let pi_v: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(homes.pi_agent_home.join("mcp.json")).unwrap()).unwrap();
-        assert!(pi_v["mcpServers"]["fastsh"].get("type").is_none());
+        assert!(pi_v["mcpServers"]["nitrosh"].get("type").is_none());
         assert!(pi_v["mcpServers"]["pi-tool"].is_object());
-        assert!(pi_v["mcpServers"]["fastsh"].is_object());
+        assert!(pi_v["mcpServers"]["nitrosh"].is_object());
 
         // OMP rules reference the single-underscore bridge names; Pi keeps the double-underscore ones.
         let omp_rules = fs::read_to_string(homes.omp_agent_home.join("AGENTS.md")).unwrap();
-        assert!(omp_rules.contains("mcp__fastsh_run"));
-        assert!(!omp_rules.contains("mcp__fastsh__run"));
+        assert!(omp_rules.contains("mcp__nitrosh_run"));
+        assert!(!omp_rules.contains("mcp__nitrosh__run"));
         let pi_rules = fs::read_to_string(homes.pi_agent_home.join("AGENTS.md")).unwrap();
-        assert!(pi_rules.contains("mcp__fastsh__run"));
+        assert!(pi_rules.contains("mcp__nitrosh__run"));
 
         for (dir, guard_marker) in [
             (&homes.pi_agent_home, "type PiApi"),
             (&homes.omp_agent_home, "type OmpApi"),
         ] {
             assert!(has_marked_block(&dir.join("AGENTS.md"), RULE_BLOCK_START));
-            let guard_txt = fs::read_to_string(dir.join("extensions").join("fastsh-guard.ts")).unwrap();
+            let guard_txt = fs::read_to_string(dir.join("extensions").join("nitrosh-guard.ts")).unwrap();
             assert!(guard_txt.contains(MANAGED_JS_MARKER));
             assert!(guard_txt.contains(guard_marker));
         }
 
-        // Uninstall removes fastsh entries and guards while preserving sibling configs
+        // Uninstall removes nitrosh entries and guards while preserving sibling configs
         run_uninstall_with_paths(&homes, false).unwrap();
         for (dir, sibling_key) in [
             (&homes.pi_agent_home, "pi-tool"),
@@ -6907,9 +6942,9 @@ model:
             let cfg_txt = fs::read_to_string(dir.join("mcp.json")).unwrap();
             let v: serde_json::Value = serde_json::from_str(&cfg_txt).unwrap();
             assert!(v["mcpServers"][sibling_key].is_object());
-            assert!(v["mcpServers"].get("fastsh").is_none());
+            assert!(v["mcpServers"].get("nitrosh").is_none());
             assert!(!has_marked_block(&dir.join("AGENTS.md"), RULE_BLOCK_START));
-            assert!(!dir.join("extensions").join("fastsh-guard.ts").exists());
+            assert!(!dir.join("extensions").join("nitrosh-guard.ts").exists());
         }
 
         let _ = fs::remove_dir_all(&base);
@@ -6975,11 +7010,11 @@ model:
         );
 
         // Simplified Antigravity hook command avoids cmd.exe `if exist (...)` parenthesis hazard.
-        let paren_exe = Path::new(r"C:\Users\Alice (Work)\AppData\Local\fastsh\fastsh.exe");
+        let paren_exe = Path::new(r"C:\Users\Alice (Work)\AppData\Local\nitrosh\nitrosh.exe");
         let cmd = antigravity_hook_command(paren_exe);
         assert_eq!(
             cmd,
-            r#""C:\Users\Alice (Work)\AppData\Local\fastsh\fastsh.exe" hook antigravity"#
+            r#""C:\Users\Alice (Work)\AppData\Local\nitrosh\nitrosh.exe" hook antigravity"#
         );
         assert!(!cmd.to_ascii_lowercase().contains("if exist"), "{cmd}");
         assert!(!cmd.contains("else ("), "{cmd}");
@@ -6993,7 +7028,7 @@ model:
         let claude_cfg = homes.user_profile.join(".claude.json");
         fs::write(
             &claude_cfg,
-            r#"{"mcpServers":{"fastsh":{"command":"fastsh.exe","args":["mcp"]},"other":{"command":"other.exe"}}}"#,
+            r#"{"mcpServers":{"nitrosh":{"command":"nitrosh.exe","args":["mcp"]},"other":{"command":"other.exe"}}}"#,
         )
         .unwrap();
 
@@ -7003,18 +7038,18 @@ model:
         let agy_mcp = agy_dir.join("mcp_config.json");
         fs::write(
             &agy_mcp,
-            r#"{"mcpServers":{"fastsh":{"command":"fastsh.exe","args":["mcp"]}}}"#,
+            r#"{"mcpServers":{"nitrosh":{"command":"nitrosh.exe","args":["mcp"]}}}"#,
         )
         .unwrap();
         let agy_hooks = agy_dir.join("hooks.json");
         let legacy_agy_hooks = serde_json::to_string_pretty(&json!({
             "user-lint": { "PreToolUse": [] },
-            "fastsh-enforce": {
+            "nitrosh-enforce": {
                 "PreToolUse": [{
                     "matcher": "run_command",
                     "hooks": [{
                         "type": "command",
-                        "command": "if exist \"C:\\Users\\Alice (Work)\\fastsh.exe\" (\"C:\\Users\\Alice (Work)\\fastsh.exe\" hook antigravity) else (echo {\"decision\":\"ask\"})",
+                        "command": "if exist \"C:\\Users\\Alice (Work)\\nitrosh.exe\" (\"C:\\Users\\Alice (Work)\\nitrosh.exe\" hook antigravity) else (echo {\"decision\":\"ask\"})",
                         "timeout": 5
                     }]
                 }]
@@ -7028,7 +7063,7 @@ model:
         fs::create_dir_all(&grok_dir).unwrap();
         let agents_md = grok_dir.join("AGENTS.md");
         let agents_orig = format!(
-            "# Header\n{RULE_BLOCK_START}\n# fastsh rule\nImportant user notes below\n"
+            "# Header\n{RULE_BLOCK_START}\n# nitrosh rule\nImportant user notes below\n"
         );
         fs::write(&agents_md, &agents_orig).unwrap();
 
@@ -7037,7 +7072,7 @@ model:
         fs::create_dir_all(&dsh_web).unwrap();
         let web_cordis = dsh_web.join("cordis.patch.yml");
         let web_cordis_orig = format!(
-            "# User DSH web config\n{DSH_MCP_START}\n- insert:\n    - id: mcp-fastsh\n"
+            "# User DSH web config\n{DSH_MCP_START}\n- insert:\n    - id: mcp-nitrosh\n"
         );
         fs::write(&web_cordis, &web_cordis_orig).unwrap();
 
@@ -7046,10 +7081,10 @@ model:
         fs::create_dir_all(&dsh_tui).unwrap();
         let tui_cordis = dsh_tui.join("cordis.patch.yml");
         let tui_cordis_orig = format!(
-            "# User DSH tui config\n- id: user-plugin\n{DSH_HOOK_START}\n- insert:\n    - id: fastsh-guard\n      name: './fastsh-guard.mjs'\n"
+            "# User DSH tui config\n- id: user-plugin\n{DSH_HOOK_START}\n- insert:\n    - id: nitrosh-guard\n      name: './nitrosh-guard.mjs'\n"
         );
         fs::write(&tui_cordis, &tui_cordis_orig).unwrap();
-        let tui_guard = dsh_tui.join("fastsh-guard.mjs");
+        let tui_guard = dsh_tui.join("nitrosh-guard.mjs");
         fs::write(&tui_guard, DSH_GUARD_JS).unwrap();
 
         // Dry-run must surface identical warnings with 1-based line ranges instead of `✔ would remove`
@@ -7062,26 +7097,26 @@ model:
         assert!(dry_out.contains("lines 3..=6"), "{dry_out}");
         assert!(dry_out.contains("cordis.patch.yml"), "{dry_out}");
         assert!(
-            dry_out.contains("fastsh-guard.mjs was preserved to avoid breaking DSH's YAML import"),
+            dry_out.contains("nitrosh-guard.mjs was preserved to avoid breaking DSH's YAML import"),
             "{dry_out}"
         );
         assert!(
             !dry_out.contains(&format!(
-                "would remove fastsh rules from {}",
+                "would remove nitrosh rules from {}",
                 agents_md.display()
             )),
             "dry-run must not falsely claim it would remove unclosed rule block:\n{dry_out}"
         );
         assert!(
             !dry_out.contains(&format!(
-                "would remove fastsh from {}",
+                "would remove nitrosh from {}",
                 web_cordis.display()
             )),
             "dry-run must not falsely claim it would remove unclosed DSH MCP block:\n{dry_out}"
         );
         assert!(
             !dry_out.contains(&format!(
-                "would remove fastsh guard from {}",
+                "would remove nitrosh guard from {}",
                 tui_cordis.display()
             )),
             "dry-run must not falsely claim it would remove unclosed DSH hook block:\n{dry_out}"
@@ -7092,7 +7127,7 @@ model:
         assert_eq!(fs::read_to_string(&tui_cordis).unwrap(), tui_cordis_orig);
         assert!(tui_guard.is_file());
 
-        // Live uninstall warns on all 3 unclosed files, preserves them + fastsh-guard.mjs,
+        // Live uninstall warns on all 3 unclosed files, preserves them + nitrosh-guard.mjs,
         // and still cleans Claude Code MCP, Antigravity MCP, and legacy `if exist` Antigravity hook!
         let live_out = run_uninstall_with_paths(&homes, false).unwrap();
         assert!(live_out.contains("Warnings:"), "{live_out}");
@@ -7100,7 +7135,7 @@ model:
         assert!(live_out.contains("lines 2..=4"), "{live_out}");
         assert!(live_out.contains("lines 3..=6"), "{live_out}");
         assert!(
-            live_out.contains("fastsh-guard.mjs was preserved to avoid breaking DSH's YAML import"),
+            live_out.contains("nitrosh-guard.mjs was preserved to avoid breaking DSH's YAML import"),
             "{live_out}"
         );
 
@@ -7113,17 +7148,17 @@ model:
         // Valid sibling targets & legacy Antigravity `if exist` hook were cleanly removed
         let claude_after: Value =
             serde_json::from_str(&fs::read_to_string(&claude_cfg).unwrap()).unwrap();
-        assert!(claude_after["mcpServers"].get("fastsh").is_none());
+        assert!(claude_after["mcpServers"].get("nitrosh").is_none());
         assert!(claude_after["mcpServers"].get("other").is_some());
 
         let agy_mcp_after: Value =
             serde_json::from_str(&fs::read_to_string(&agy_mcp).unwrap()).unwrap();
-        assert!(agy_mcp_after["mcpServers"].get("fastsh").is_none());
+        assert!(agy_mcp_after["mcpServers"].get("nitrosh").is_none());
 
         let agy_hooks_after: Value =
             serde_json::from_str(&fs::read_to_string(&agy_hooks).unwrap()).unwrap();
         assert!(agy_hooks_after.get("user-lint").is_some());
-        assert!(agy_hooks_after.get("fastsh-enforce").is_none());
+        assert!(agy_hooks_after.get("nitrosh-enforce").is_none());
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -7179,16 +7214,16 @@ model:
         homes.claude_json_dir = custom.clone();
         homes.claude_config_dir = custom.clone();
 
-        // Pre-populate a default `.claude.json` with fastsh already configured to prove
+        // Pre-populate a default `.claude.json` with nitrosh already configured to prove
         // CLAUDE_CONFIG_DIR neither modifies it nor lets the hook treat default config as active.
         let default_json = homes.user_profile.join(".claude.json");
-        let default_orig = r#"{"numStartups":1,"mcpServers":{"fastsh":{"command":"fastsh.exe","args":["mcp"]}}}"#;
+        let default_orig = r#"{"numStartups":1,"mcpServers":{"nitrosh":{"command":"nitrosh.exe","args":["mcp"]}}}"#;
         fs::write(&default_json, default_orig).unwrap();
 
         let claude_json = custom.join(".claude.json");
         fs::write(&claude_json, r#"{"numStartups":7}"#).unwrap();
 
-        // Before install, custom dir lacks fastsh MCP so hook must fail open despite default dir having it.
+        // Before install, custom dir lacks nitrosh MCP so hook must fail open despite default dir having it.
         let bash_payload = r#"{"tool_name":"Bash","tool_input":{"command":"rg foo src"}}"#;
         assert_eq!(
             evaluate_pre_tool_use_hook_with_homes(HookHost::ClaudeCode, bash_payload, Some(&homes)),
@@ -7202,9 +7237,9 @@ model:
         let cj: Value =
             serde_json::from_str(strip_bom(&fs::read_to_string(&claude_json).unwrap())).unwrap();
         assert_eq!(cj["numStartups"], 7);
-        assert!(cj["mcpServers"]["fastsh"].is_object());
+        assert!(cj["mcpServers"]["nitrosh"].is_object());
 
-        let rule = custom.join("rules").join("fastsh.md");
+        let rule = custom.join("rules").join("nitrosh.md");
         let settings = custom.join("settings.json");
         assert!(rule.is_file());
         assert!(fs::read_to_string(&settings).unwrap().contains("hook claude-code"));
@@ -7213,7 +7248,7 @@ model:
         assert_eq!(fs::read_to_string(&default_json).unwrap(), default_orig);
         assert!(!homes.user_profile.join(".claude").exists());
 
-        // Hook enforces once fastsh MCP is configured in CLAUDE_CONFIG_DIR.
+        // Hook enforces once nitrosh MCP is configured in CLAUDE_CONFIG_DIR.
         let decision =
             evaluate_pre_tool_use_hook_with_homes(HookHost::ClaudeCode, bash_payload, Some(&homes));
         assert!(decision.contains("\"deny\""), "expected deny, got: {decision}");
@@ -7225,7 +7260,7 @@ model:
         assert!(!fs::read_to_string(&settings).unwrap().contains("hook claude-code"));
         let cj_after: Value =
             serde_json::from_str(strip_bom(&fs::read_to_string(&claude_json).unwrap())).unwrap();
-        assert!(cj_after["mcpServers"].get("fastsh").is_none());
+        assert!(cj_after["mcpServers"].get("nitrosh").is_none());
         assert_eq!(fs::read_to_string(&default_json).unwrap(), default_orig);
         assert_eq!(
             evaluate_pre_tool_use_hook_with_homes(HookHost::ClaudeCode, bash_payload, Some(&homes)),
@@ -7258,20 +7293,20 @@ model:
         );
         assert!(!has_marked_block(&agents_md, RULE_BLOCK_START));
         let cfg_txt = fs::read_to_string(&cfg_path).unwrap();
-        assert!(cfg_txt.contains("[mcp_servers.fastsh]"));
+        assert!(cfg_txt.contains("[mcp_servers.nitrosh]"));
 
         // Dry-run --with-rules previews AGENTS.md without mutating it
         let dry_rules_out = run_install_with_opts(&homes, &exe, true, None, true, false).unwrap();
         assert!(dry_rules_out.contains("AGENTS.md"), "{dry_rules_out}");
         assert!(!has_marked_block(&agents_md, RULE_BLOCK_START));
 
-        // Live --with-rules writes marked fastsh block while preserving user rules, with no hook note
+        // Live --with-rules writes marked nitrosh block while preserving user rules, with no hook note
         let rules_out = run_install_with_opts(&homes, &exe, false, None, true, false).unwrap();
         assert!(rules_out.contains("AGENTS.md"), "{rules_out}");
         let agents_txt = fs::read_to_string(&agents_md).unwrap();
         assert!(agents_txt.starts_with("# Existing Codex Rules\nKeep diffs focused."));
         assert!(has_marked_block(&agents_md, RULE_BLOCK_START));
-        assert!(agents_txt.contains("Use `fastsh` MCP (`run`, `run_batch`, `session`)"));
+        assert!(agents_txt.contains("Use `nitrosh` MCP (`run`, `run_batch`, `session`)"));
         assert!(!agents_txt.contains("# allow-shell"));
 
         // Re-running --with-rules is idempotent (only one marked block)
@@ -7280,7 +7315,7 @@ model:
         assert_eq!(agents_again.matches(RULE_BLOCK_START).count(), 1);
         assert_eq!(agents_again.matches(RULE_BLOCK_END).count(), 1);
 
-        // Uninstall strips ONLY the marked fastsh block and [mcp_servers.fastsh]
+        // Uninstall strips ONLY the marked nitrosh block and [mcp_servers.nitrosh]
         run_uninstall_with_paths(&homes, false).unwrap();
         let agents_after = fs::read_to_string(&agents_md).unwrap();
         assert!(agents_after.contains("# Existing Codex Rules"));
@@ -7288,7 +7323,7 @@ model:
         assert!(!has_marked_block(&agents_md, RULE_BLOCK_START));
         let cfg_after = fs::read_to_string(&cfg_path).unwrap();
         assert!(cfg_after.contains("model = \"o3\""));
-        assert!(!cfg_after.contains("[mcp_servers.fastsh]"));
+        assert!(!cfg_after.contains("[mcp_servers.nitrosh]"));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -7304,9 +7339,9 @@ model:
         let only = vec!["claude-code".to_string()];
         let out = run_install_filtered(&homes, &exe, false, None, true, false, Some(&only)).unwrap();
         assert!(out.contains("skipped (not in --only)"), "{out}");
-        assert!(homes.user_profile.join(".claude").join("rules").join("fastsh.md").is_file());
+        assert!(homes.user_profile.join(".claude").join("rules").join("nitrosh.md").is_file());
         assert!(!homes.user_profile.join(".gemini").join("config").join("mcp_config.json").exists());
-        assert!(!homes.user_profile.join(".gemini").join("config").join("rules").join("fastsh.md").exists());
+        assert!(!homes.user_profile.join(".gemini").join("config").join("rules").join("nitrosh.md").exists());
         assert!(!homes.user_profile.join(".gemini").join("config").join("hooks.json").exists());
 
         let bad = vec!["nonexistent-agent".to_string()];
@@ -7316,20 +7351,21 @@ model:
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows install layout (nitrosh.exe / Start Menu / MSIX)
     #[test]
     fn install_writes_physical_exe_path_when_appdata_is_virtualized() {
         let (base, homes) = temp_homes("msix_install");
         let oc_dir = homes.xdg_config.join("opencode");
         fs::create_dir_all(&oc_dir).unwrap();
-        let virt_exe = homes.local_appdata.join("fastsh").join("fastsh.exe");
+        let virt_exe = homes.local_appdata.join("nitrosh").join("nitrosh.exe");
         let phys_exe = homes
             .local_appdata
             .join("Packages")
             .join("Claude_pzs8sxrjxfjjc")
             .join("LocalCache")
             .join("Local")
-            .join("fastsh")
-            .join("fastsh.exe");
+            .join("nitrosh")
+            .join("nitrosh.exe");
         fs::create_dir_all(phys_exe.parent().unwrap()).unwrap();
         fs::create_dir_all(virt_exe.parent().unwrap()).unwrap();
         fs::write(&phys_exe, b"MZ").unwrap();
@@ -7341,12 +7377,13 @@ model:
 
         let cfg: Value = parse_json_str(&fs::read_to_string(oc_dir.join("opencode.json")).unwrap()).unwrap();
         assert_eq!(
-            cfg["mcp"]["servers"]["fastsh"]["command"][0],
+            cfg["mcp"]["servers"]["nitrosh"]["command"][0],
             phys_exe.to_string_lossy().as_ref()
         );
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows install layout (nitrosh.exe / Start Menu / MSIX)
     #[test]
     fn devin_install_only_writes_shared_user_mcp_config_and_uninstall_keeps_siblings() {
         let (base, homes) = temp_homes("devin");
@@ -7367,10 +7404,10 @@ model:
         let out = run_install_filtered(&homes, &exe, false, None, false, false, Some(&only)).unwrap();
         assert!(out.contains("Devin") && out.contains("mcp_config.json"), "out: {out}");
         let val: Value = serde_json::from_str(&fs::read_to_string(&devin_cfg).unwrap()).unwrap();
-        let fastsh = val["mcpServers"]["fastsh"].as_object().unwrap();
-        assert!(fastsh["command"].as_str().unwrap().ends_with("fastsh.exe"));
-        assert_eq!(fastsh["args"], json!(["mcp"]));
-        assert!(!fastsh.contains_key("type"));
+        let nitrosh = val["mcpServers"]["nitrosh"].as_object().unwrap();
+        assert!(nitrosh["command"].as_str().unwrap().ends_with("nitrosh.exe"));
+        assert_eq!(nitrosh["args"], json!(["mcp"]));
+        assert!(!nitrosh.contains_key("type"));
         assert_eq!(val["mcpServers"]["rea"]["env"]["K"], "V");
         assert!(detect_targets(&homes)
             .iter()
@@ -7378,7 +7415,7 @@ model:
 
         run_uninstall_with_paths(&homes, false).unwrap();
         let after: Value = serde_json::from_str(&fs::read_to_string(&devin_cfg).unwrap()).unwrap();
-        assert!(after["mcpServers"].get("fastsh").is_none());
+        assert!(after["mcpServers"].get("nitrosh").is_none());
         assert_eq!(after["mcpServers"]["rea"]["command"], "node.exe");
         let _ = fs::remove_dir_all(&base);
     }
@@ -7409,18 +7446,18 @@ model:
             .unwrap();
         assert!(out.contains("DSH Desktop"), "out: {out}");
         assert!(out.contains("DSH (work)"), "out: {out}");
-        assert!(dsh_cordis_has_fastsh(&fs::read_to_string(&desktop_cfg).unwrap()));
-        assert!(dsh_cordis_has_fastsh(&fs::read_to_string(&web_cfg).unwrap()));
-        assert!(dsh_cordis_has_fastsh(&fs::read_to_string(&custom_cfg).unwrap()));
+        assert!(dsh_cordis_has_nitrosh(&fs::read_to_string(&desktop_cfg).unwrap()));
+        assert!(dsh_cordis_has_nitrosh(&fs::read_to_string(&web_cfg).unwrap()));
+        assert!(dsh_cordis_has_nitrosh(&fs::read_to_string(&custom_cfg).unwrap()));
         assert!(dsh_guard_path(&desktop_cfg).is_file());
         assert!(dsh_guard_path(&custom_cfg).is_file());
 
-        // 2. Uninstall removes fastsh from ALL discovered profiles even when dsh_profile is pinned.
+        // 2. Uninstall removes nitrosh from ALL discovered profiles even when dsh_profile is pinned.
         homes.dsh_profile = Some("desktop".to_string());
         run_uninstall_with_paths(&homes, false).unwrap();
-        assert!(!dsh_cordis_has_fastsh(&fs::read_to_string(&desktop_cfg).unwrap()));
-        assert!(!dsh_cordis_has_fastsh(&fs::read_to_string(&web_cfg).unwrap()));
-        assert!(!dsh_cordis_has_fastsh(&fs::read_to_string(&custom_cfg).unwrap()));
+        assert!(!dsh_cordis_has_nitrosh(&fs::read_to_string(&desktop_cfg).unwrap()));
+        assert!(!dsh_cordis_has_nitrosh(&fs::read_to_string(&web_cfg).unwrap()));
+        assert!(!dsh_cordis_has_nitrosh(&fs::read_to_string(&custom_cfg).unwrap()));
         assert!(!dsh_guard_path(&desktop_cfg).exists());
         assert!(!dsh_guard_path(&custom_cfg).exists());
 
@@ -7428,9 +7465,9 @@ model:
         let pinned_out = run_install_filtered(&homes, &exe, false, None, false, true, Some(&only_dsh))
             .unwrap();
         assert!(pinned_out.contains("DSH Desktop"), "out: {pinned_out}");
-        assert!(dsh_cordis_has_fastsh(&fs::read_to_string(&desktop_cfg).unwrap()));
-        assert!(!dsh_cordis_has_fastsh(&fs::read_to_string(&web_cfg).unwrap()));
-        assert!(!dsh_cordis_has_fastsh(&fs::read_to_string(&custom_cfg).unwrap()));
+        assert!(dsh_cordis_has_nitrosh(&fs::read_to_string(&desktop_cfg).unwrap()));
+        assert!(!dsh_cordis_has_nitrosh(&fs::read_to_string(&web_cfg).unwrap()));
+        assert!(!dsh_cordis_has_nitrosh(&fs::read_to_string(&custom_cfg).unwrap()));
 
         // 4. Traversal and illegal profile names are rejected.
         assert_eq!(validate_dsh_profile_name("../evil"), None);
@@ -7446,23 +7483,23 @@ model:
     }
 
     #[test]
-    fn antigravity_rule_and_hook_support_subagents_and_fastsh_cli_fallback() {
+    fn antigravity_rule_and_hook_support_subagents_and_nitrosh_cli_fallback() {
         let agy_rule = render_rule_content(true, RuleNaming::Antigravity, true);
         assert!(agy_rule.starts_with("---\ntrigger: always_on\n"), "{agy_rule}");
         // Eager names AND the call_mcp_tool fallback: hosts that ignore `eager` keep working.
-        for name in ["mcp_fastsh_run", "mcp_fastsh_run_batch", "mcp_fastsh_session"] {
+        for name in ["mcp_nitrosh_run", "mcp_nitrosh_run_batch", "mcp_nitrosh_session"] {
             assert!(agy_rule.contains(name), "{name}: {agy_rule}");
         }
         assert!(agy_rule.contains("call_mcp_tool"), "{agy_rule}");
-        assert!(agy_rule.contains("ServerName: \"fastsh\""), "{agy_rule}");
+        assert!(agy_rule.contains("ServerName: \"nitrosh\""), "{agy_rule}");
         assert!(agy_rule.contains("ToolName: \"run\""), "{agy_rule}");
         assert!(agy_rule.contains("EnableMCPTools: true"), "{agy_rule}");
-        assert!(agy_rule.contains("fastsh run"), "{agy_rule}");
-        assert!(agy_rule.contains("fastsh batch"), "{agy_rule}");
+        assert!(agy_rule.contains("nitrosh run"), "{agy_rule}");
+        assert!(agy_rule.contains("nitrosh batch"), "{agy_rule}");
         assert!(agy_rule.contains("--stdin"), "{agy_rule}");
-        assert!(agy_rule.contains("/fastsh"), "{agy_rule}");
+        assert!(agy_rule.contains("/nitrosh"), "{agy_rule}");
         assert!(agy_rule.contains("# allow-shell"), "{agy_rule}");
-        assert!(agy_rule.contains("executable path in the fastsh MCP configuration"), "{agy_rule}");
+        assert!(agy_rule.contains("executable path in the nitrosh MCP configuration"), "{agy_rule}");
         assert!(!agy_rule.contains("LOCALAPPDATA"), "{agy_rule}");
         assert!(agy_rule.len() < 2000, "always_on rule must stay lean (len={})", agy_rule.len());
 
@@ -7472,13 +7509,13 @@ model:
         assert!(agy_rule_no_hooks.contains("call_mcp_tool"), "{agy_rule_no_hooks}");
 
         let agy_skill = render_skill_content(RuleNaming::Antigravity, true);
-        assert!(agy_skill.starts_with("---\nname: fastsh\ndescription:"), "{agy_skill}");
+        assert!(agy_skill.starts_with("---\nname: nitrosh\ndescription:"), "{agy_skill}");
         for needle in [
-            "mcp_fastsh_run",
-            "mcp_fastsh_run_batch",
-            "mcp_fastsh_session",
+            "mcp_nitrosh_run",
+            "mcp_nitrosh_run_batch",
+            "mcp_nitrosh_session",
             "call_mcp_tool",
-            "mcp_fastsh_run_batch",
+            "mcp_nitrosh_run_batch",
             "ToolName: \"run\" | \"run_batch\" | \"session\"",
             "EnableMCPTools: true",
             "jobs:",
@@ -7491,7 +7528,7 @@ model:
             "compact: true",
             "max_output_bytes",
             "# allow-shell",
-            "executable path in the fastsh MCP configuration",
+            "executable path in the nitrosh MCP configuration",
         ] {
             assert!(agy_skill.contains(needle), "{needle}: {agy_skill}");
         }
@@ -7499,52 +7536,52 @@ model:
         let agy_skill_no_hooks = render_skill_content(RuleNaming::Antigravity, false);
         assert!(!agy_skill_no_hooks.contains("# allow-shell"), "{agy_skill_no_hooks}");
         let cc_skill = render_skill_content(RuleNaming::DoubleUnderscore, false);
-        assert!(cc_skill.contains("mcp__fastsh__run_batch"), "{cc_skill}");
+        assert!(cc_skill.contains("mcp__nitrosh__run_batch"), "{cc_skill}");
         assert!(!cc_skill.contains("call_mcp_tool"), "{cc_skill}");
 
         let claude_rule = render_rule_content(false, RuleNaming::DoubleUnderscore, true);
         assert!(!claude_rule.contains("EnableMCPTools"), "{claude_rule}");
-        assert!(claude_rule.contains("mcp__fastsh__run"), "{claude_rule}");
+        assert!(claude_rule.contains("mcp__nitrosh__run"), "{claude_rule}");
 
         let omp_rule = render_rule_content(false, RuleNaming::Omp, true);
-        assert!(omp_rule.contains("mcp__fastsh_run"), "{omp_rule}");
-        assert!(omp_rule.contains("mcp__fastsh_run_batch"), "{omp_rule}");
-        assert!(omp_rule.contains("mcp__fastsh_session"), "{omp_rule}");
-        assert!(!omp_rule.contains("mcp__fastsh__"), "{omp_rule}");
+        assert!(omp_rule.contains("mcp__nitrosh_run"), "{omp_rule}");
+        assert!(omp_rule.contains("mcp__nitrosh_run_batch"), "{omp_rule}");
+        assert!(omp_rule.contains("mcp__nitrosh_session"), "{omp_rule}");
+        assert!(!omp_rule.contains("mcp__nitrosh__"), "{omp_rule}");
         assert!(omp_rule.contains("built-in `bash` tool"), "{omp_rule}");
 
         let deny = deny_json(HookHost::Antigravity);
         assert!(deny.contains("call_mcp_tool"), "{deny}");
-        assert!(deny.contains("mcp_fastsh_run_batch"), "{deny}");
-        assert!(deny.contains("fastsh run"), "{deny}");
-        assert!(deny.contains("fastsh batch"), "{deny}");
+        assert!(deny.contains("mcp_nitrosh_run_batch"), "{deny}");
+        assert!(deny.contains("nitrosh run"), "{deny}");
+        assert!(deny.contains("nitrosh batch"), "{deny}");
         assert!(deny.contains("--stdin"), "{deny}");
-        assert!(deny.contains("executable path in the fastsh MCP configuration"), "{deny}");
+        assert!(deny.contains("executable path in the nitrosh MCP configuration"), "{deny}");
         assert!(!deny.contains("LOCALAPPDATA"), "{deny}");
 
         assert!(should_allow_native_shell_for_host(
             HookHost::Antigravity,
-            "fastsh run \"rg foo src\"",
+            "nitrosh run \"rg foo src\"",
             false
         ));
         assert!(should_allow_native_shell_for_host(
             HookHost::Antigravity,
-            "& fastsh run \"echo ok\"",
+            "& nitrosh run \"echo ok\"",
             false
         ));
         assert!(should_allow_native_shell_for_host(
             HookHost::Antigravity,
-            "\"fastsh\" doctor",
+            "\"nitrosh\" doctor",
             false
         ));
         assert!(should_allow_native_shell_for_host(
             HookHost::Antigravity,
-            "& \"$env:LOCALAPPDATA\\fastsh\\fastsh.exe\" run \"echo ok\"",
+            "& \"$env:LOCALAPPDATA\\nitrosh\\nitrosh.exe\" run \"echo ok\"",
             false
         ));
         assert!(!should_allow_native_shell_for_host(
             HookHost::Antigravity,
-            "echo fastsh",
+            "echo nitrosh",
             false
         ));
         assert!(!should_allow_native_shell_for_host(
@@ -7557,19 +7594,19 @@ model:
     #[test]
     fn hook_allows_clean_ps_literal_pipes_blocks_smuggling_and_hooks_claude_powershell() {
         let allowed = [
-            r#"'["echo a","echo b"]' | fastsh batch --stdin"#,
-            r#"'[{"cmd":"echo ''hi''"},{"cmd":"echo $HOME","timeout_ms":5000}]' | fastsh batch --stdin --max-concurrency 4 --timeout-ms 15000"#,
-            "'[\n  \"echo a\",\n  \"echo b\"\n]' | & fastsh batch --stdin",
-            r#"'["echo a"]'|fastsh batch --stdin"#,
-            r#"'["echo a"]' | "fastsh" batch --stdin --cwd "C:\Users\Alice (Work)\repo""#,
-            r#"'["echo a"]' | 'fastsh' batch --stdin --cwd 'C:\Users\Alice (Work)\repo'"#,
-            r#"'["echo a"]' | FASTSH batch --stdin"#,
-            "@'\n[{\"cmd\":\"echo hi | wc -l; echo $(ok)\"},{\"cmd\":\"echo $HOME\",\"timeout_ms\":5000}]\n'@ | fastsh batch --stdin --max-concurrency 4",
-            "@'\r\n[\"echo a\"]\r\n'@ | fastsh batch --stdin",
-            "@'   \t\r\n[\"echo a\"]\r\n'@ | & \"fastsh\" batch --stdin --cwd \"C:\\Users\\Alice (Work)\\repo\"",
-            "@'\n  '@\n[\"echo a\"]\n'@ | fastsh batch --stdin",
-            "@'\n'@ | fastsh batch --stdin",
-            "fastsh batch --stdin <<'EOF'\n[\"echo a\"]\nEOF",
+            r#"'["echo a","echo b"]' | nitrosh batch --stdin"#,
+            r#"'[{"cmd":"echo ''hi''"},{"cmd":"echo $HOME","timeout_ms":5000}]' | nitrosh batch --stdin --max-concurrency 4 --timeout-ms 15000"#,
+            "'[\n  \"echo a\",\n  \"echo b\"\n]' | & nitrosh batch --stdin",
+            r#"'["echo a"]'|nitrosh batch --stdin"#,
+            r#"'["echo a"]' | "nitrosh" batch --stdin --cwd "C:\Users\Alice (Work)\repo""#,
+            r#"'["echo a"]' | 'nitrosh' batch --stdin --cwd 'C:\Users\Alice (Work)\repo'"#,
+            r#"'["echo a"]' | NITROSH batch --stdin"#,
+            "@'\n[{\"cmd\":\"echo hi | wc -l; echo $(ok)\"},{\"cmd\":\"echo $HOME\",\"timeout_ms\":5000}]\n'@ | nitrosh batch --stdin --max-concurrency 4",
+            "@'\r\n[\"echo a\"]\r\n'@ | nitrosh batch --stdin",
+            "@'   \t\r\n[\"echo a\"]\r\n'@ | & \"nitrosh\" batch --stdin --cwd \"C:\\Users\\Alice (Work)\\repo\"",
+            "@'\n  '@\n[\"echo a\"]\n'@ | nitrosh batch --stdin",
+            "@'\n'@ | nitrosh batch --stdin",
+            "nitrosh batch --stdin <<'EOF'\n[\"echo a\"]\nEOF",
         ];
         for cmd in allowed {
             assert!(
@@ -7579,75 +7616,75 @@ model:
         }
 
         let denied = [
-            r#""$(calc)" | fastsh batch --stdin"#,
-            "@\"\n$(calc)\n\"@ | fastsh batch --stdin",
-            r#"echo '["echo a"]' | fastsh batch --stdin"#,
-            r#"Get-Content jobs.json | fastsh batch --stdin"#,
-            r#"(calc) | fastsh batch --stdin"#,
-            r#"calc; '["echo a"]' | fastsh batch --stdin"#,
-            r#"'["a"]' + $(calc) | fastsh batch --stdin"#,
+            r#""$(calc)" | nitrosh batch --stdin"#,
+            "@\"\n$(calc)\n\"@ | nitrosh batch --stdin",
+            r#"echo '["echo a"]' | nitrosh batch --stdin"#,
+            r#"Get-Content jobs.json | nitrosh batch --stdin"#,
+            r#"(calc) | nitrosh batch --stdin"#,
+            r#"calc; '["echo a"]' | nitrosh batch --stdin"#,
+            r#"'["a"]' + $(calc) | nitrosh batch --stdin"#,
             // Unicode smart quotes (\u{2018}..\u{201F})
-            "'foo\u{2018} ; calc ; ' | fastsh batch --stdin",
-            "'foo\u{2019} ; calc ; ' | fastsh batch --stdin",
-            "'foo\u{201A} ; calc ; ' | fastsh batch --stdin",
-            "'foo\u{201B} ; calc ; ' | fastsh batch --stdin",
-            "\u{2018}foo\u{2019} | fastsh batch --stdin",
-            "@'\nfoo\n\u{2019}@ ; calc\n'@ | fastsh batch --stdin",
-            "'[\"a\"]' | fastsh batch --cwd \u{201C}$(calc)\u{201D} --stdin",
-            "'[\"a\"]' | fastsh batch --cwd \u{201E}$(calc)\u{201D} --stdin",
+            "'foo\u{2018} ; calc ; ' | nitrosh batch --stdin",
+            "'foo\u{2019} ; calc ; ' | nitrosh batch --stdin",
+            "'foo\u{201A} ; calc ; ' | nitrosh batch --stdin",
+            "'foo\u{201B} ; calc ; ' | nitrosh batch --stdin",
+            "\u{2018}foo\u{2019} | nitrosh batch --stdin",
+            "@'\nfoo\n\u{2019}@ ; calc\n'@ | nitrosh batch --stdin",
+            "'[\"a\"]' | nitrosh batch --cwd \u{201C}$(calc)\u{201D} --stdin",
+            "'[\"a\"]' | nitrosh batch --cwd \u{201E}$(calc)\u{201D} --stdin",
             // PowerShell 5.1 Unicode dashes (\u{2013}..\u{2015}) masquerading as `--%` stop-parsing
-            "'[\"a\"]' | fastsh batch \u{2013}\u{2013}% '| whoami #'",
-            "'[\"a\"]' | fastsh batch \u{2014}% '| whoami #'",
-            "'[\"a\"]' | fastsh batch -\u{2015}% '| whoami #'",
-            "fastsh batch \u{2013}\u{2013}% '| whoami #'",
-            // Direct `fastsh` command chaining / heredoc smuggling
-            "fastsh doctor; whoami",
-            "fastsh run \"ok\" && whoami",
-            "fastsh run \"$(calc)\"",
-            "fastsh batch --stdin <<'EOF'; whoami\n[\"a\"]\nEOF",
-            "fastsh batch --stdin <<'EOF'\n[\"a\"]\nEOF\nwhoami",
-            "fastsh batch --stdin <<EOF\n$(calc)\nEOF",
+            "'[\"a\"]' | nitrosh batch \u{2013}\u{2013}% '| whoami #'",
+            "'[\"a\"]' | nitrosh batch \u{2014}% '| whoami #'",
+            "'[\"a\"]' | nitrosh batch -\u{2015}% '| whoami #'",
+            "nitrosh batch \u{2013}\u{2013}% '| whoami #'",
+            // Direct `nitrosh` command chaining / heredoc smuggling
+            "nitrosh doctor; whoami",
+            "nitrosh run \"ok\" && whoami",
+            "nitrosh run \"$(calc)\"",
+            "nitrosh batch --stdin <<'EOF'; whoami\n[\"a\"]\nEOF",
+            "nitrosh batch --stdin <<'EOF'\n[\"a\"]\nEOF\nwhoami",
+            "nitrosh batch --stdin <<EOF\n$(calc)\nEOF",
             // Here-string terminator smuggling & invalid headers
-            "@'\nfoo\r'@ ; calc ; @'\n'@ | fastsh batch --stdin",
-            "@'\n'@ ; calc\n'@ | fastsh batch --stdin",
-            "@'x\n[\"a\"]\n'@ | fastsh batch --stdin",
-            "@'\r[\"a\"]\r'@ | fastsh batch --stdin",
-            "@'\n[\"a\"]\n'@ + $(calc) | fastsh batch --stdin",
-            "@'\n[\"a\"]\n'@; calc | fastsh batch --stdin",
-            "@'\n[\"a\"]\n'@\n| fastsh batch --stdin",
-            r#"'["a"]' || fastsh batch --stdin"#,
-            r#"'["a"]'; fastsh batch --stdin"#,
-            r#"'["a"] | fastsh batch --stdin"#,
-            "@'\n[\"a\"] | fastsh batch --stdin",
-            r#"'["a"]' | fastsh batch --% '| whoami #'"#,
-            r#"'["a"]' | fastsh --% ' | whoami #'"#,
-            "'[\"a\"]' | fastsh batch\u{00A0}--%\u{00A0}' | whoami #'",
-            r#"'["a"]' | fastsh batch --stdin; whoami"#,
-            r#"'["a"]' | fastsh batch --stdin | Out-Null"#,
-            r#"'["a"]' | fastsh batch --stdin & whoami"#,
-            r#"'["a"]' | fastsh batch --stdin && whoami"#,
-            r#"'["a"]' | fastsh batch --stdin > out.txt"#,
-            r#"'["a"]' | fastsh batch --stdin 2>&1"#,
-            r#"'["a"]' | fastsh batch --stdin < in.txt"#,
-            "'[\"a\"]' | fastsh batch --stdin\nwhoami",
-            "'[\"a\"]' | fastsh batch --stdin\r\nwhoami",
-            r#"'["a"]' | fastsh batch --stdin (whoami)"#,
-            r#"'["a"]' | fastsh batch --stdin $(whoami)"#,
-            r#"'["a"]' | fastsh batch --stdin { whoami }"#,
-            "'[\"a\"]' | fastsh batch --stdin `whoami`",
-            "'[\"a\"]' | fastsh batch --stdin `\n; whoami",
-            r#"'["a"]' | fastsh batch --cwd $env:TEMP --stdin"#,
-            r#"'["a"]' | fastsh batch --cwd "$(whoami)" --stdin"#,
-            "'[\"a\"]' | fastsh batch --cwd \"a`b\" --stdin",
-            r#"'["a"]' | fastsh batch --cwd "C:\repo\" ; whoami ; "" --stdin"#,
-            r#"'["a"]' | fastsh batch --cwd "a\"" ; whoami ; "a\"" --stdin"#,
-            r#"'["a"]' | fastsh batch --cwd "unclosed --stdin"#,
-            r#"'["a"]' | fastsh batch --cwd 'unclosed --stdin"#,
-            r#"'["a"]' | && fastsh batch --stdin"#,
-            r#"'["a"]' | & & fastsh batch --stdin"#,
-            r#"'["a"]' | . fastsh batch --stdin"#,
-            r#"'["a"]' | fastsh-evil batch --stdin"#,
-            r#"'["a"]' | fastsh"#,
+            "@'\nfoo\r'@ ; calc ; @'\n'@ | nitrosh batch --stdin",
+            "@'\n'@ ; calc\n'@ | nitrosh batch --stdin",
+            "@'x\n[\"a\"]\n'@ | nitrosh batch --stdin",
+            "@'\r[\"a\"]\r'@ | nitrosh batch --stdin",
+            "@'\n[\"a\"]\n'@ + $(calc) | nitrosh batch --stdin",
+            "@'\n[\"a\"]\n'@; calc | nitrosh batch --stdin",
+            "@'\n[\"a\"]\n'@\n| nitrosh batch --stdin",
+            r#"'["a"]' || nitrosh batch --stdin"#,
+            r#"'["a"]'; nitrosh batch --stdin"#,
+            r#"'["a"] | nitrosh batch --stdin"#,
+            "@'\n[\"a\"] | nitrosh batch --stdin",
+            r#"'["a"]' | nitrosh batch --% '| whoami #'"#,
+            r#"'["a"]' | nitrosh --% ' | whoami #'"#,
+            "'[\"a\"]' | nitrosh batch\u{00A0}--%\u{00A0}' | whoami #'",
+            r#"'["a"]' | nitrosh batch --stdin; whoami"#,
+            r#"'["a"]' | nitrosh batch --stdin | Out-Null"#,
+            r#"'["a"]' | nitrosh batch --stdin & whoami"#,
+            r#"'["a"]' | nitrosh batch --stdin && whoami"#,
+            r#"'["a"]' | nitrosh batch --stdin > out.txt"#,
+            r#"'["a"]' | nitrosh batch --stdin 2>&1"#,
+            r#"'["a"]' | nitrosh batch --stdin < in.txt"#,
+            "'[\"a\"]' | nitrosh batch --stdin\nwhoami",
+            "'[\"a\"]' | nitrosh batch --stdin\r\nwhoami",
+            r#"'["a"]' | nitrosh batch --stdin (whoami)"#,
+            r#"'["a"]' | nitrosh batch --stdin $(whoami)"#,
+            r#"'["a"]' | nitrosh batch --stdin { whoami }"#,
+            "'[\"a\"]' | nitrosh batch --stdin `whoami`",
+            "'[\"a\"]' | nitrosh batch --stdin `\n; whoami",
+            r#"'["a"]' | nitrosh batch --cwd $env:TEMP --stdin"#,
+            r#"'["a"]' | nitrosh batch --cwd "$(whoami)" --stdin"#,
+            "'[\"a\"]' | nitrosh batch --cwd \"a`b\" --stdin",
+            r#"'["a"]' | nitrosh batch --cwd "C:\repo\" ; whoami ; "" --stdin"#,
+            r#"'["a"]' | nitrosh batch --cwd "a\"" ; whoami ; "a\"" --stdin"#,
+            r#"'["a"]' | nitrosh batch --cwd "unclosed --stdin"#,
+            r#"'["a"]' | nitrosh batch --cwd 'unclosed --stdin"#,
+            r#"'["a"]' | && nitrosh batch --stdin"#,
+            r#"'["a"]' | & & nitrosh batch --stdin"#,
+            r#"'["a"]' | . nitrosh batch --stdin"#,
+            r#"'["a"]' | nitrosh-evil batch --stdin"#,
+            r#"'["a"]' | nitrosh"#,
             r#"'["a"]' | powershell -Command whoami"#,
         ];
         for cmd in denied {
@@ -7673,12 +7710,12 @@ model:
 
         // Bash hosts reject PowerShell literal pipes and allow clean Bash heredocs.
         let bash_denied = [
-            "@'\n'; id; '\n'@ | fastsh batch --stdin",
-            r#"'id' | fastsh batch --stdin"#,
-            r#"'/bin/sh' | fastsh batch --stdin"#,
-            r#"'["echo a"]' | fastsh batch --stdin"#,
+            "@'\n'; id; '\n'@ | nitrosh batch --stdin",
+            r#"'id' | nitrosh batch --stdin"#,
+            r#"'/bin/sh' | nitrosh batch --stdin"#,
+            r#"'["echo a"]' | nitrosh batch --stdin"#,
         ];
-        let bash_heredoc = "fastsh batch --stdin <<'EOF'\n[\"echo a\"]\nEOF";
+        let bash_heredoc = "nitrosh batch --stdin <<'EOF'\n[\"echo a\"]\nEOF";
         for host in [HookHost::ClaudeCode, HookHost::Zcode] {
             for cmd in bash_denied {
                 assert!(
@@ -7702,13 +7739,13 @@ model:
         fs::create_dir_all(agy_cfg.parent().unwrap()).unwrap();
         fs::write(
             &agy_cfg,
-            r#"{"mcpServers":{"fastsh":{"command":"fastsh.exe","args":["mcp"]}}}"#,
+            r#"{"mcpServers":{"nitrosh":{"command":"nitrosh.exe","args":["mcp"]}}}"#,
         )
         .unwrap();
         let cc_cfg = homes.user_profile.join(".claude.json");
         fs::write(
             &cc_cfg,
-            r#"{"mcpServers":{"fastsh":{"command":"fastsh.exe","args":["mcp"]}}}"#,
+            r#"{"mcpServers":{"nitrosh":{"command":"nitrosh.exe","args":["mcp"]}}}"#,
         )
         .unwrap();
 
@@ -7716,7 +7753,7 @@ model:
             "toolCall": {
                 "name": "run_command",
                 "args": {
-                    "CommandLine": "@'\n[{\"cmd\":\"echo hi\"}]\n'@ | fastsh batch --stdin"
+                    "CommandLine": "@'\n[{\"cmd\":\"echo hi\"}]\n'@ | nitrosh batch --stdin"
                 }
             }
         }))
@@ -7752,8 +7789,8 @@ model:
             "Bash|PowerShell"
         );
         let cc_rule =
-            fs::read_to_string(homes.claude_config_dir.join("rules").join("fastsh.md")).unwrap();
-        assert!(cc_rule.contains("mcp__fastsh__run"), "{cc_rule}");
+            fs::read_to_string(homes.claude_config_dir.join("rules").join("nitrosh.md")).unwrap();
+        assert!(cc_rule.contains("mcp__nitrosh__run"), "{cc_rule}");
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -7775,7 +7812,7 @@ model:
         run_install_filtered(&homes, &exe, false, None, false, false, Some(&only_oc)).unwrap();
         let installed = fs::read_to_string(&oc_jsonc).unwrap();
         assert!(installed.contains("// Keep top comment"), "{installed}");
-        assert!(json_servers_has_fastsh(
+        assert!(json_servers_has_nitrosh(
             &installed,
             &["mcp", "servers"],
             JsonServerShape::LocalArgv
@@ -7885,10 +7922,10 @@ model:
         let openclaw_cfg = homes.openclaw_home.join("openclaw.json");
         fs::write(
             &openclaw_cfg,
-            r#"{"gateway":{"port":3001},"mcp":{"servers":{"fastsh":{"command":"old.exe","enabled":false}}}}"#,
+            r#"{"gateway":{"port":3001},"mcp":{"servers":{"nitrosh":{"command":"old.exe","enabled":false}}}}"#,
         )
         .unwrap();
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             &fs::read_to_string(&openclaw_cfg).unwrap(),
             &["mcp", "servers"],
             JsonServerShape::StandardEnabled
@@ -7904,7 +7941,7 @@ model:
         let copilot_cfg = homes.copilot_home.join("mcp-config.json");
         fs::write(
             &copilot_cfg,
-            r#"{"mcpServers":{"fastsh":{"type":"local","command":"old.exe","args":[],"tools":["run","run_batch"]}}}"#,
+            r#"{"mcpServers":{"nitrosh":{"type":"local","command":"old.exe","args":[],"tools":["run","run_batch"]}}}"#,
         )
         .unwrap();
 
@@ -7937,9 +7974,9 @@ model:
 
         let oc_val: Value = serde_json::from_str(&fs::read_to_string(&openclaw_cfg).unwrap()).unwrap();
         assert_eq!(oc_val["gateway"]["port"], 3001);
-        assert_eq!(oc_val["mcp"]["servers"]["fastsh"]["args"], json!(["mcp"]));
-        assert!(oc_val["mcp"]["servers"]["fastsh"].get("enabled").is_none());
-        assert!(json_servers_has_fastsh(
+        assert_eq!(oc_val["mcp"]["servers"]["nitrosh"]["args"], json!(["mcp"]));
+        assert!(oc_val["mcp"]["servers"]["nitrosh"].get("enabled").is_none());
+        assert!(json_servers_has_nitrosh(
             &fs::read_to_string(&openclaw_cfg).unwrap(),
             &["mcp", "servers"],
             JsonServerShape::StandardEnabled
@@ -7953,7 +7990,7 @@ model:
             RULE_BLOCK_START
         ));
 
-        assert!(json_servers_has_fastsh(
+        assert!(json_servers_has_nitrosh(
             &fs::read_to_string(&minimax_cfg).unwrap(),
             &["mcpServers"],
             JsonServerShape::Standard
@@ -7963,7 +8000,7 @@ model:
             RULE_BLOCK_START
         ));
 
-        assert!(json_servers_has_fastsh(
+        assert!(json_servers_has_nitrosh(
             &fs::read_to_string(&kimi_cfg).unwrap(),
             &["mcpServers"],
             JsonServerShape::Standard
@@ -7974,16 +8011,16 @@ model:
         ));
 
         let cp_val: Value = serde_json::from_str(&fs::read_to_string(&copilot_cfg).unwrap()).unwrap();
-        assert_eq!(cp_val["mcpServers"]["fastsh"]["type"], "local");
-        assert_eq!(cp_val["mcpServers"]["fastsh"]["args"], json!(["mcp"]));
-        assert_eq!(cp_val["mcpServers"]["fastsh"]["tools"], json!(["run", "run_batch"]));
-        assert_ne!(cp_val["mcpServers"]["fastsh"]["command"], "old.exe");
+        assert_eq!(cp_val["mcpServers"]["nitrosh"]["type"], "local");
+        assert_eq!(cp_val["mcpServers"]["nitrosh"]["args"], json!(["mcp"]));
+        assert_eq!(cp_val["mcpServers"]["nitrosh"]["tools"], json!(["run", "run_batch"]));
+        assert_ne!(cp_val["mcpServers"]["nitrosh"]["command"], "old.exe");
         assert!(has_marked_block(
             &homes.copilot_home.join("copilot-instructions.md"),
             RULE_BLOCK_START
         ));
 
-        assert!(json_servers_has_fastsh(
+        assert!(json_servers_has_nitrosh(
             &fs::read_to_string(&codebuddy_cfg).unwrap(),
             &["mcpServers"],
             JsonServerShape::Standard
@@ -7995,14 +8032,14 @@ model:
 
         let qd_val: Value = serde_json::from_str(&fs::read_to_string(&qoder_cfg).unwrap()).unwrap();
         assert_eq!(qd_val["theme"], "dark");
-        assert_eq!(qd_val["mcpServers"]["fastsh"]["args"], json!(["mcp"]));
+        assert_eq!(qd_val["mcpServers"]["nitrosh"]["args"], json!(["mcp"]));
         assert!(has_marked_block(
             &homes.qoder_home.join("AGENTS.md"),
             RULE_BLOCK_START
         ));
 
         run_uninstall_with_paths(&homes, false).unwrap();
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             &fs::read_to_string(&openclaw_cfg).unwrap(),
             &["mcp", "servers"],
             JsonServerShape::Standard
@@ -8011,7 +8048,7 @@ model:
             &homes.openclaw_workspace.join("AGENTS.md"),
             RULE_BLOCK_START
         ));
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             &fs::read_to_string(&copilot_cfg).unwrap(),
             &["mcpServers"],
             JsonServerShape::CopilotLocal
@@ -8020,7 +8057,7 @@ model:
             &homes.copilot_home.join("copilot-instructions.md"),
             RULE_BLOCK_START
         ));
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             &fs::read_to_string(&qoder_cfg).unwrap(),
             &["mcpServers"],
             JsonServerShape::Standard
@@ -8039,9 +8076,9 @@ model:
         let cb_val: Value =
             serde_json::from_str(&fs::read_to_string(&codebuddy_legacy).unwrap()).unwrap();
         assert_eq!(cb_val["mcpServers"]["other"]["command"], "x");
-        assert!(cb_val["mcpServers"]["fastsh"].is_object());
+        assert!(cb_val["mcpServers"]["nitrosh"].is_object());
         run_uninstall_with_paths(&homes, false).unwrap();
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             &fs::read_to_string(&codebuddy_legacy).unwrap(),
             &["mcpServers"],
             JsonServerShape::Standard
@@ -8052,13 +8089,13 @@ model:
         homes.openclaw_config_path = Some(oc_custom.clone());
         let only_oc = ["openclaw".to_string()];
         run_install_filtered(&homes, &exe, false, None, false, false, Some(&only_oc)).unwrap();
-        assert!(json_servers_has_fastsh(
+        assert!(json_servers_has_nitrosh(
             &fs::read_to_string(&oc_custom).unwrap(),
             &["mcp", "servers"],
             JsonServerShape::StandardEnabled
         ));
         run_uninstall_with_paths(&homes, false).unwrap();
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             &fs::read_to_string(&oc_custom).unwrap(),
             &["mcp", "servers"],
             JsonServerShape::StandardEnabled
@@ -8076,7 +8113,7 @@ model:
         let strata_dsh_home = strata_agent_dir.join("home");
         let strata_web_dir = strata_dsh_home.join("profiles").join("web");
         let strata_cordis = strata_web_dir.join("cordis.patch.yml");
-        let strata_guard = strata_web_dir.join("fastsh-guard.mjs");
+        let strata_guard = strata_web_dir.join("nitrosh-guard.mjs");
         let strata_agents_md = strata_dsh_home.join("AGENTS.md");
 
         // 1. Empty ~/.strata without data/agent must not trigger detection.
@@ -8117,16 +8154,16 @@ model:
         let cordis_no_hooks = fs::read_to_string(&strata_cordis).unwrap();
         assert!(cordis_no_hooks.contains("# User Strata patch"));
         assert!(cordis_no_hooks.contains(DSH_MCP_START));
-        assert!(cordis_no_hooks.contains("id: mcp-fastsh"));
+        assert!(cordis_no_hooks.contains("id: mcp-nitrosh"));
         assert!(!cordis_no_hooks.contains(DSH_HOOK_START));
         assert!(!strata_guard.exists());
         let rules_no_hooks = fs::read_to_string(&strata_agents_md).unwrap();
         assert!(rules_no_hooks.contains("# User Strata notes"));
-        assert!(rules_no_hooks.contains("mcp__fastsh__run"));
+        assert!(rules_no_hooks.contains("mcp__nitrosh__run"));
         assert!(!rules_no_hooks.contains("# allow-shell"));
         assert!(!homes.user_profile.join(".dsh").exists());
 
-        // 3. With hooks enabled: installs fastsh-guard.mjs and Cordis hook block.
+        // 3. With hooks enabled: installs nitrosh-guard.mjs and Cordis hook block.
         let out_hooks = run_install_filtered(
             &homes,
             &exe,
@@ -8140,7 +8177,7 @@ model:
         assert!(out_hooks.contains("Strata"), "out: {out_hooks}");
         let cordis_with_hooks = fs::read_to_string(&strata_cordis).unwrap();
         assert!(cordis_with_hooks.contains(DSH_HOOK_START));
-        assert!(cordis_with_hooks.contains("id: fastsh-guard"));
+        assert!(cordis_with_hooks.contains("id: nitrosh-guard"));
         assert!(strata_guard.is_file());
         assert!(fs::read_to_string(&strata_guard)
             .unwrap()
@@ -8229,20 +8266,20 @@ model:
         assert!(out_no_hooks.contains("AtomCode"), "out: {out_no_hooks}");
         let mcp_val: Value = serde_json::from_str(&fs::read_to_string(&mcp_cfg).unwrap()).unwrap();
         assert_eq!(mcp_val["mcpServers"]["other"]["command"], "other.exe");
-        assert!(mcp_val["mcpServers"]["fastsh"]["command"].is_string());
-        assert_eq!(mcp_val["mcpServers"]["fastsh"]["args"], json!(["mcp"]));
-        assert!(mcp_val["mcpServers"]["fastsh"].get("type").is_none());
-        assert!(homes.atomcode_home.join("mcp.json.fastsh.bak").is_file());
+        assert!(mcp_val["mcpServers"]["nitrosh"]["command"].is_string());
+        assert_eq!(mcp_val["mcpServers"]["nitrosh"]["args"], json!(["mcp"]));
+        assert!(mcp_val["mcpServers"]["nitrosh"].get("type").is_none());
+        assert!(homes.atomcode_home.join("mcp.json.nitrosh.bak").is_file());
 
         let rules_no_hooks = fs::read_to_string(&rules_md).unwrap();
         assert!(rules_no_hooks.contains("# User AtomCode notes"));
-        assert!(rules_no_hooks.contains("mcp__fastsh__run"));
-        assert!(rules_no_hooks.contains("mcp__fastsh__run_batch"));
-        assert!(rules_no_hooks.contains("mcp__fastsh__session"));
+        assert!(rules_no_hooks.contains("mcp__nitrosh__run"));
+        assert!(rules_no_hooks.contains("mcp__nitrosh__run_batch"));
+        assert!(rules_no_hooks.contains("mcp__nitrosh__session"));
         assert!(!rules_no_hooks.contains("# allow-shell"));
         assert_eq!(fs::read_to_string(&hooks_json).unwrap(), orig_hooks);
 
-        // 5. Install with hooks enabled: updates ATOMCODE.md with `# allow-shell` and adds `hooks.fastsh-enforce` preserving `user-guard`.
+        // 5. Install with hooks enabled: updates ATOMCODE.md with `# allow-shell` and adds `hooks.nitrosh-enforce` preserving `user-guard`.
         let out_hooks = run_install_filtered(
             &homes,
             &exe,
@@ -8260,15 +8297,15 @@ model:
         let hooks_val: Value =
             serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
         assert_eq!(hooks_val["hooks"]["user-guard"]["matcher"], "edit");
-        let enforce = &hooks_val["hooks"]["fastsh-enforce"];
+        let enforce = &hooks_val["hooks"]["nitrosh-enforce"];
         assert_eq!(enforce["event"], "pre_tool_use");
         assert_eq!(enforce["matcher"], "bash");
         assert_eq!(enforce["timeout_ms"], 5000);
         assert!(enforce["command"]
             .as_str()
             .is_some_and(|c| c.contains("hook atomcode")));
-        assert!(homes.atomcode_home.join("hooks.json.fastsh.bak").is_file());
-        assert!(json_hook_has_fastsh(&hooks_json, JsonHookKind::AtomCode));
+        assert!(homes.atomcode_home.join("hooks.json.nitrosh.bak").is_file());
+        assert!(json_hook_has_nitrosh(&hooks_json, JsonHookKind::AtomCode));
 
         // 6. Second install is idempotent.
         run_install_filtered(
@@ -8285,30 +8322,30 @@ model:
             serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
         assert_eq!(hooks_after_second, hooks_val);
 
-        // 7. Uninstall removes only fastsh entries and preserves user MCP server, ATOMCODE.md notes, and user-guard hook.
+        // 7. Uninstall removes only nitrosh entries and preserves user MCP server, ATOMCODE.md notes, and user-guard hook.
         run_uninstall_with_paths(&homes, false).unwrap();
         let mcp_after: Value = serde_json::from_str(&fs::read_to_string(&mcp_cfg).unwrap()).unwrap();
-        assert!(mcp_after["mcpServers"].get("fastsh").is_none());
+        assert!(mcp_after["mcpServers"].get("nitrosh").is_none());
         assert_eq!(mcp_after["mcpServers"]["other"]["command"], "other.exe");
         let rules_after = fs::read_to_string(&rules_md).unwrap();
         assert!(rules_after.contains("# User AtomCode notes"));
         assert!(!rules_after.contains(RULE_BLOCK_START));
         let hooks_after: Value =
             serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
-        assert!(hooks_after["hooks"].get("fastsh-enforce").is_none());
+        assert!(hooks_after["hooks"].get("nitrosh-enforce").is_none());
         assert_eq!(hooks_after["hooks"]["user-guard"]["matcher"], "edit");
-        assert!(!json_hook_has_fastsh(&hooks_json, JsonHookKind::AtomCode));
+        assert!(!json_hook_has_nitrosh(&hooks_json, JsonHookKind::AtomCode));
 
-        // 8. When hooks.json contains only fastsh-enforce, remove_json_hook removes empty `"hooks"` map cleanly.
+        // 8. When hooks.json contains only nitrosh-enforce, remove_json_hook removes empty `"hooks"` map cleanly.
         let solo_hooks = homes.atomcode_home.join("hooks-solo.json");
-        let installed = homes.local_appdata.join("fastsh").join("fastsh.exe");
+        let installed = homes.local_appdata.join("nitrosh").join("nitrosh.exe");
         assert!(!upsert_json_hook(&solo_hooks, JsonHookKind::AtomCode, &installed).unwrap());
-        assert!(json_hook_has_fastsh(&solo_hooks, JsonHookKind::AtomCode));
+        assert!(json_hook_has_nitrosh(&solo_hooks, JsonHookKind::AtomCode));
         assert!(remove_json_hook(&solo_hooks, JsonHookKind::AtomCode).unwrap());
         let solo_after: Value =
             serde_json::from_str(&fs::read_to_string(&solo_hooks).unwrap()).unwrap();
         assert_eq!(solo_after, json!({}));
-        assert!(!json_hook_has_fastsh(&solo_hooks, JsonHookKind::AtomCode));
+        assert!(!json_hook_has_nitrosh(&solo_hooks, JsonHookKind::AtomCode));
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -8365,12 +8402,12 @@ model:
             assert!(
                 v["reason"]
                     .as_str()
-                    .is_some_and(|r| r.contains("mcp__fastsh__run")),
+                    .is_some_and(|r| r.contains("mcp__nitrosh__run")),
                 "out: {out}"
             );
         }
 
-        // Allows `# allow-shell`, background execution, non-bash tools, MCP fastsh tools, and empty/malformed stdin.
+        // Allows `# allow-shell`, background execution, non-bash tools, MCP nitrosh tools, and empty/malformed stdin.
         for payload in [
             r#"{"tool_name":"bash","tool_input":{"command":"git status # allow-shell"}}"#,
             r#"{"tool_name":"bash","tool_input":{"command":"npm run dev","run_in_background":true}}"#,
@@ -8379,7 +8416,7 @@ model:
             r#"{"tool_name":"bash","tool_input":"git status"}"#,
             "{}",
             r#"{"tool_name":"read_file","tool_input":{"path":"README.md"}}"#,
-            r#"{"tool_name":"mcp__fastsh__run","tool_input":{"cmd":"ls"}}"#,
+            r#"{"tool_name":"mcp__nitrosh__run","tool_input":{"cmd":"ls"}}"#,
             "",
             "not valid json",
         ] {
@@ -8397,54 +8434,55 @@ model:
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows install layout (nitrosh.exe / Start Menu / MSIX)
     #[test]
     fn atomcode_commands_handle_windows_paths_and_match_only_the_guard() {
         let owned = |cmd: &str| {
-            is_fastsh_json_hook_item(JsonHookKind::AtomCode, &json!({"command": cmd}))
+            is_nitrosh_json_hook_item(JsonHookKind::AtomCode, &json!({"command": cmd}))
         };
-        let plain = atomcode_hook_command(Path::new(r"C:\tools\fastsh.exe"));
-        assert_eq!(plain, "C:/tools/fastsh.exe hook atomcode");
+        let plain = atomcode_hook_command(Path::new(r"C:\tools\nitrosh.exe"));
+        assert_eq!(plain, "C:/tools/nitrosh.exe hook atomcode");
         assert!(owned(&plain));
         for dir in ["User Name", "A & B (test) %TEMP% !^", "O'Brien", "測試 🚀"] {
-            let path = format!(r"C:\{dir}\Packages\Agent\LocalCache\Local\fastsh\fastsh.exe");
+            let path = format!(r"C:\{dir}\Packages\Agent\LocalCache\Local\nitrosh\nitrosh.exe");
             let command = atomcode_hook_command(Path::new(&path));
             assert!(command.starts_with(ATOMCODE_PS_PREFIX), "{command}");
-            assert!(command.contains("/Packages/Agent/LocalCache/Local/fastsh/fastsh.exe"));
+            assert!(command.contains("/Packages/Agent/LocalCache/Local/nitrosh/nitrosh.exe"));
             assert!(!command.contains(['"', '&', '!', '^']));
             assert!(!command.contains("%TEMP%"));
             assert!(owned(&command), "{command}");
             assert!(!owned(&format!("{command} && echo hi")));
         }
-        // Custom `--binary` / `--no-copy` names (`*fastsh*.exe`) are recognized too (Issue #121),
+        // Custom `--binary` / `--no-copy` names (`*nitrosh*.exe`) are recognized too (Issue #121),
         // in both the direct and the PowerShell-escaped forms.
-        let custom = atomcode_hook_command(Path::new(r"D:\My Apps (x64)\FastSH-x64.EXE"));
+        let custom = atomcode_hook_command(Path::new(r"D:\My Apps (x64)\NitroSH-x64.EXE"));
         assert!(custom.starts_with(ATOMCODE_PS_PREFIX), "{custom}");
         assert!(owned(&custom), "{custom}");
-        let custom_plain = atomcode_hook_command(Path::new(r"D:\tools\fastsh-dev.exe"));
-        assert_eq!(custom_plain, "D:/tools/fastsh-dev.exe hook atomcode");
+        let custom_plain = atomcode_hook_command(Path::new(r"D:\tools\nitrosh-dev.exe"));
+        assert_eq!(custom_plain, "D:/tools/nitrosh-dev.exe hook atomcode");
         assert!(owned(&custom_plain));
         assert!(!owned(&atomcode_hook_command(Path::new(r"D:\My Apps (x64)\fsh.exe"))));
-        assert!(!owned(&atomcode_hook_command(Path::new(r"D:\fastsh (x64)\fsh.exe"))));
+        assert!(!owned(&atomcode_hook_command(Path::new(r"D:\nitrosh (x64)\fsh.exe"))));
         for cmd in [
-            r#""C:\Old Tools\fastsh.exe" hook atomcode"#,
-            "fastsh.exe  hook  atomcode",
-            "FASTSH\thook\tatom-code",
-            " 'C:/bin/fastsh.exe' hook atom-code ",
-            "fastsh-audit.exe hook atomcode",
+            r#""C:\Old Tools\nitrosh.exe" hook atomcode"#,
+            "nitrosh.exe  hook  atomcode",
+            "NITROSH\thook\tatom-code",
+            " 'C:/bin/nitrosh.exe' hook atom-code ",
+            "nitrosh-audit.exe hook atomcode",
         ] {
             assert!(owned(cmd), "{cmd}");
         }
         for cmd in [
-            "echo fastsh hook atomcode",
+            "echo nitrosh hook atomcode",
             "fsh-audit.exe hook atomcode",
-            "fastsh-audit.cmd hook atomcode",
-            "C:/fastsh/audit.exe hook atomcode",
-            "fastsh.exe hook atomcode-log",
-            "fastsh.exe hook atomcode && echo hi",
-            "fastsh.exe hook atomcode --custom",
-            "echo&c:/tools/fastsh.exe hook atomcode",
-            r#""C:/tools/fastsh.exe"hook atomcode"#,
-            r#""C:/tools/fastsh.exe hook atomcode"#,
+            "nitrosh-audit.cmd hook atomcode",
+            "C:/nitrosh/audit.exe hook atomcode",
+            "nitrosh.exe hook atomcode-log",
+            "nitrosh.exe hook atomcode && echo hi",
+            "nitrosh.exe hook atomcode --custom",
+            "echo&c:/tools/nitrosh.exe hook atomcode",
+            r#""C:/tools/nitrosh.exe"hook atomcode"#,
+            r#""C:/tools/nitrosh.exe hook atomcode"#,
         ] {
             assert!(!owned(cmd), "{cmd}");
         }
@@ -8455,15 +8493,15 @@ model:
         let (base, homes) = temp_homes("atomcode_conflict");
         fs::create_dir_all(&homes.atomcode_home).unwrap();
         let path = homes.atomcode_home.join("hooks.json");
-        let bak = homes.atomcode_home.join("hooks.json.fastsh.bak");
-        let exe = Path::new("C:/My Tools/fastsh.exe");
+        let bak = homes.atomcode_home.join("hooks.json.nitrosh.bak");
+        let exe = Path::new("C:/My Tools/nitrosh.exe");
         let kind = JsonHookKind::AtomCode;
         let mut user = json!({"hooks": {
-            "fastsh-enforce": {"command":"node my-policy.js"},
-            "notice": {"command":"echo fastsh hook atomcode"},
-            "audit": {"command":"\"C:/tools/fastsh-audit.exe\" hook atomcode-log"},
-            "custom": {"event":"post_tool_use","command":"fastsh hook atomcode"},
-            "other-tool": {"matcher":"edit","command":"fastsh hook atomcode"}
+            "nitrosh-enforce": {"command":"node my-policy.js"},
+            "notice": {"command":"echo nitrosh hook atomcode"},
+            "audit": {"command":"\"C:/tools/nitrosh-audit.exe\" hook atomcode-log"},
+            "custom": {"event":"post_tool_use","command":"nitrosh hook atomcode"},
+            "other-tool": {"matcher":"edit","command":"nitrosh hook atomcode"}
         }});
         let original = user.to_string();
         fs::write(&path, &original).unwrap();
@@ -8478,7 +8516,7 @@ model:
         )
         .unwrap();
         assert!(dry.contains("would skip") && dry.contains("user-owned"), "{dry}");
-        assert!(!json_hook_has_fastsh(&path, kind));
+        assert!(!json_hook_has_nitrosh(&path, kind));
         assert!(!remove_json_hook(&path, kind).unwrap());
         let err = upsert_json_hook(&path, kind, exe).unwrap_err();
         assert!(err.contains("user-owned"), "{err}");
@@ -8488,18 +8526,18 @@ model:
         // A user-owned key must survive even when another entry really is ours.
         fs::write(&bak, "original backup").unwrap();
         let mut mixed = user.clone();
-        mixed["hooks"]["alias"] = json!({"command": "fastsh.exe  hook  atom-code"});
+        mixed["hooks"]["alias"] = json!({"command": "nitrosh.exe  hook  atom-code"});
         fs::write(&path, mixed.to_string()).unwrap();
-        assert!(json_hook_has_fastsh(&path, kind));
+        assert!(json_hook_has_nitrosh(&path, kind));
         assert!(upsert_json_hook(&path, kind, exe).is_err());
         assert_eq!(read_json_object_or_empty(&path).unwrap(), mixed);
         assert!(remove_json_hook(&path, kind).unwrap());
         assert_eq!(read_json_object_or_empty(&path).unwrap(), user);
 
-        user["hooks"].as_object_mut().unwrap().remove("fastsh-enforce");
+        user["hooks"].as_object_mut().unwrap().remove("nitrosh-enforce");
         fs::write(&path, user.to_string()).unwrap();
         upsert_json_hook(&path, kind, exe).unwrap();
-        assert!(json_hook_has_fastsh(&path, kind));
+        assert!(json_hook_has_nitrosh(&path, kind));
         assert!(remove_json_hook(&path, kind).unwrap());
         assert_eq!(read_json_object_or_empty(&path).unwrap(), user);
         assert_eq!(fs::read_to_string(&bak).unwrap(), "original backup");
@@ -8527,22 +8565,22 @@ model:
             serde_json::from_str::<Value>(&out).unwrap()["action"].clone()
         };
         let set = |entry: Value| {
-            fs::write(&config, json!({"mcpServers":{"fastsh":entry}}).to_string()).unwrap();
+            fs::write(&config, json!({"mcpServers":{"nitrosh":entry}}).to_string()).unwrap();
         };
-        let disabled = json!({"command":"fastsh.exe","args":["mcp"],"disabled":true});
+        let disabled = json!({"command":"nitrosh.exe","args":["mcp"],"disabled":true});
         set(disabled.clone());
         let before = fs::read(&config).unwrap();
         for dry in [true, false] {
             let out = install(dry);
-            assert!(out.contains("fastsh MCP disabled"), "{out}");
+            assert!(out.contains("nitrosh MCP disabled"), "{out}");
             assert!(!out.contains("Restart your AI agent"));
             assert!(!out.contains("hooks.json") && !out.contains("ATOMCODE.md"));
             assert_eq!(fs::read(&config).unwrap(), before);
-            assert!(!homes.atomcode_home.join("mcp.json.fastsh.bak").exists());
+            assert!(!homes.atomcode_home.join("mcp.json.nitrosh.bak").exists());
             assert!(!rules.exists() && !hooks.exists());
             assert_eq!(action(), "allow");
         }
-        set(json!({"command":"fastsh.exe","args":["mcp"],"disabled":false}));
+        set(json!({"command":"nitrosh.exe","args":["mcp"],"disabled":false}));
         install(false);
         assert!(rules.exists() && hooks.exists());
         assert_eq!(action(), "block");
@@ -8552,8 +8590,8 @@ model:
             json!("bad"),
             json!({}),
             json!({"command":" "}),
-            json!({"command":"fastsh.exe","args":[false]}),
-            json!({"command":"fastsh.exe","disabled":"true"}),
+            json!({"command":"nitrosh.exe","args":[false]}),
+            json!({"command":"nitrosh.exe","disabled":"true"}),
         ] {
             set(invalid.clone());
             assert!(!is_hook_host_configured(HookHost::AtomCode, &homes), "{invalid}");
@@ -8565,31 +8603,31 @@ model:
     #[test]
     fn atomcode_hooks_json_dedupes_aliases_and_rejects_non_object_hooks_issue107() {
         let (base, homes) = temp_homes("atomcode_hooks_edge");
-        let exe = homes.local_appdata.join("fastsh").join("fastsh.exe");
+        let exe = homes.local_appdata.join("nitrosh").join("nitrosh.exe");
         fs::create_dir_all(&homes.atomcode_home).unwrap();
         let hooks_json = homes.atomcode_home.join("hooks.json");
-        let hooks_bak = homes.atomcode_home.join("hooks.json.fastsh.bak");
+        let hooks_bak = homes.atomcode_home.join("hooks.json.nitrosh.bak");
 
-        // A hand-written fastsh entry under another key (spelled with the `atom-code` alias)
-        // is folded into `fastsh-enforce` so the guard never runs twice; user hooks survive.
+        // A hand-written nitrosh entry under another key (spelled with the `atom-code` alias)
+        // is folded into `nitrosh-enforce` so the guard never runs twice; user hooks survive.
         fs::write(
             &hooks_json,
-            r#"{"hooks":{"my-fastsh":{"event":"pre_tool_use","matcher":"bash","command":"\"C:/tools/fastsh.exe\" hook atom-code"},"user-guard":{"event":"pre_tool_use","matcher":"edit","command":"echo hi"}}}"#,
+            r#"{"hooks":{"my-nitrosh":{"event":"pre_tool_use","matcher":"bash","command":"\"C:/tools/nitrosh.exe\" hook atom-code"},"user-guard":{"event":"pre_tool_use","matcher":"edit","command":"echo hi"}}}"#,
         )
         .unwrap();
-        assert!(json_hook_has_fastsh(&hooks_json, JsonHookKind::AtomCode));
+        assert!(json_hook_has_nitrosh(&hooks_json, JsonHookKind::AtomCode));
         upsert_json_hook(&hooks_json, JsonHookKind::AtomCode, &exe).unwrap();
         let v: Value = serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
         let map = v["hooks"].as_object().unwrap();
-        assert!(!map.contains_key("my-fastsh"), "{v}");
-        assert!(map.contains_key("fastsh-enforce"), "{v}");
+        assert!(!map.contains_key("my-nitrosh"), "{v}");
+        assert!(map.contains_key("nitrosh-enforce"), "{v}");
         assert_eq!(map["user-guard"]["matcher"], "edit");
         assert_eq!(map.len(), 2, "{v}");
 
-        // Uninstall also removes alias-spelled fastsh entries and drops the emptied `hooks` map.
+        // Uninstall also removes alias-spelled nitrosh entries and drops the emptied `hooks` map.
         fs::write(
             &hooks_json,
-            r#"{"hooks":{"my-fastsh":{"command":"C:/tools/fastsh.exe hook atom-code"}}}"#,
+            r#"{"hooks":{"my-nitrosh":{"command":"C:/tools/nitrosh.exe hook atom-code"}}}"#,
         )
         .unwrap();
         assert!(remove_json_hook(&hooks_json, JsonHookKind::AtomCode).unwrap());
@@ -8597,7 +8635,7 @@ model:
         assert_eq!(v, json!({}));
 
         // Non-object `hooks`: install errors without touching the file or writing a backup;
-        // detection and uninstall treat it as "no fastsh hook".
+        // detection and uninstall treat it as "no nitrosh hook".
         for bad in [r#"{"hooks":[]}"#, r#"{"hooks":null}"#, r#"{"hooks":"x"}"#] {
             fs::write(&hooks_json, bad).unwrap();
             let _ = fs::remove_file(&hooks_bak);
@@ -8607,7 +8645,7 @@ model:
             );
             assert_eq!(fs::read_to_string(&hooks_json).unwrap(), bad);
             assert!(!hooks_bak.exists(), "bad: {bad}");
-            assert!(!json_hook_has_fastsh(&hooks_json, JsonHookKind::AtomCode));
+            assert!(!json_hook_has_nitrosh(&hooks_json, JsonHookKind::AtomCode));
             assert!(!remove_json_hook(&hooks_json, JsonHookKind::AtomCode).unwrap());
             assert_eq!(fs::read_to_string(&hooks_json).unwrap(), bad);
         }
@@ -8620,16 +8658,16 @@ model:
         // Bash treats `\"` / `\'` as literal quotes while PowerShell does not (and vice versa
         // for `\` itself): any sequence that desyncs the two quote states must fail closed.
         for cmd in [
-            r#"fastsh run "x\"y" ; whoami # ""#,
-            r#"fastsh run "x\\\"y" ; whoami # ""#,
-            r#"fastsh run \" ; whoami # ""#,
-            r#"fastsh run a\" ; whoami # ""#,
-            r#"fastsh run \' ; whoami # '"#,
-            r#"fastsh run \; whoami"#,
-            r#"fastsh run "c:\repo\" ; whoami ; """#,
-            r#"fastsh run \\\" ; whoami # ""#,
+            r#"nitrosh run "x\"y" ; whoami # ""#,
+            r#"nitrosh run "x\\\"y" ; whoami # ""#,
+            r#"nitrosh run \" ; whoami # ""#,
+            r#"nitrosh run a\" ; whoami # ""#,
+            r#"nitrosh run \' ; whoami # '"#,
+            r#"nitrosh run \; whoami"#,
+            r#"nitrosh run "c:\repo\" ; whoami ; """#,
+            r#"nitrosh run \\\" ; whoami # ""#,
         ] {
-            assert!(!is_clean_fastsh_cli_rhs(cmd), "expected DENY: {cmd}");
+            assert!(!is_clean_nitrosh_cli_rhs(cmd), "expected DENY: {cmd}");
             for host in [HookHost::Antigravity, HookHost::ClaudeCode, HookHost::Zcode] {
                 assert!(
                     !should_allow_native_shell_for_host(host, cmd, false),
@@ -8638,15 +8676,15 @@ model:
             }
         }
         for cmd in [
-            r#"fastsh run "c:\users\foo""#,
-            r#"fastsh run "c:\users\foo\\""#,
-            r#"fastsh run c:\users\foo"#,
-            r#"fastsh run c:\\users\\foo"#,
-            r#"fastsh run \\"quoted ; text""#,
-            r#"fastsh run 'it''s \ fine'"#,
-            r#"fastsh run "a""b""#,
+            r#"nitrosh run "c:\users\foo""#,
+            r#"nitrosh run "c:\users\foo\\""#,
+            r#"nitrosh run c:\users\foo"#,
+            r#"nitrosh run c:\\users\\foo"#,
+            r#"nitrosh run \\"quoted ; text""#,
+            r#"nitrosh run 'it''s \ fine'"#,
+            r#"nitrosh run "a""b""#,
         ] {
-            assert!(is_clean_fastsh_cli_rhs(cmd), "expected ALLOW: {cmd}");
+            assert!(is_clean_nitrosh_cli_rhs(cmd), "expected ALLOW: {cmd}");
         }
     }
 
@@ -8654,13 +8692,13 @@ model:
     #[test]
     fn explicit_binary_resolution_and_name_validation_issue121() {
         let (base, homes) = temp_homes("issue121_resolve");
-        let scoop_cur = base.join("scoop").join("apps").join("fastsh").join("current");
+        let scoop_cur = base.join("scoop").join("apps").join("nitrosh").join("current");
         fs::create_dir_all(&scoop_cur).unwrap();
-        let scoop_exe = scoop_cur.join("fastsh.exe");
+        let scoop_exe = scoop_cur.join("nitrosh.exe");
         fs::write(&scoop_exe, b"fake").unwrap();
         // `.`/`..` are cleaned lexically: the `current` junction name is preserved.
         let rel = resolve_explicit_binary_path(
-            r".\current\..\current\fastsh.exe",
+            r".\current\..\current\nitrosh.exe",
             &homes.user_profile,
             scoop_cur.parent().unwrap(),
         )
@@ -8669,9 +8707,9 @@ model:
 
         let home_bin_dir = homes.user_profile.join("mytools");
         fs::create_dir_all(&home_bin_dir).unwrap();
-        let home_bin = home_bin_dir.join("FastSH-x64.EXE");
+        let home_bin = home_bin_dir.join("NitroSH-x64.EXE");
         fs::write(&home_bin, b"fake").unwrap();
-        for raw in [r"~\mytools\FastSH-x64.EXE", "~/mytools/FastSH-x64.EXE"] {
+        for raw in [r"~\mytools\NitroSH-x64.EXE", "~/mytools/NitroSH-x64.EXE"] {
             assert_eq!(
                 resolve_explicit_binary_path(raw, &homes.user_profile, &base).unwrap(),
                 home_bin,
@@ -8689,24 +8727,24 @@ model:
         .unwrap_err();
         assert!(dir_err.contains("existing file"), "{dir_err}");
         assert!(resolve_explicit_binary_path(
-            base.join("missing-fastsh.exe").to_str().unwrap(),
+            base.join("missing-nitrosh.exe").to_str().unwrap(),
             &homes.user_profile,
             &base
         )
         .is_err());
         let renamed = base.join("fsh.exe");
         fs::write(&renamed, b"fake").unwrap();
-        let not_exe = base.join("fastsh.cmd");
+        let not_exe = base.join("nitrosh.cmd");
         fs::write(&not_exe, b"@echo off").unwrap();
         for bad in [&renamed, &not_exe] {
             let err = resolve_explicit_binary_path(bad.to_str().unwrap(), &homes.user_profile, &base)
                 .unwrap_err();
             assert!(err.contains("must be an .exe"), "{err}");
         }
-        assert!(is_fastsh_exe_name(Path::new(r"C:\x\FASTSH.EXE")));
-        assert!(is_fastsh_exe_name(Path::new("my-fastsh-dev.exe")));
-        assert!(!is_fastsh_exe_name(Path::new(r"C:\fastsh\other.exe")));
-        assert!(!is_fastsh_exe_name(Path::new("fastsh")));
+        assert!(is_nitrosh_exe_name(Path::new(r"C:\x\NITROSH.EXE")));
+        assert!(is_nitrosh_exe_name(Path::new("my-nitrosh-dev.exe")));
+        assert!(!is_nitrosh_exe_name(Path::new(r"C:\nitrosh\other.exe")));
+        assert!(!is_nitrosh_exe_name(Path::new("nitrosh")));
 
         let err = run_install_opts(true, None, false, true, None, None, true, Some("x.exe")).unwrap_err();
         assert!(err.contains("cannot be used together"), "{err}");
@@ -8718,19 +8756,19 @@ model:
     fn hook_ownership_matches_custom_names_and_dedupes_issue121() {
         let (base, _) = temp_homes("issue121_hook_ownership");
         let settings = base.join("settings.json");
-        let new_exe = base.join("My Apps").join("FastSH-x64.EXE");
+        let new_exe = base.join("My Apps").join("NitroSH-x64.EXE");
         for kind in [JsonHookKind::ClaudeCode, JsonHookKind::Zcode] {
             let user_hook = match kind {
                 JsonHookKind::ClaudeCode => json!({
-                    "type": "command", "command": r#""D:/fastsh/other.exe" hook claude-code"#
+                    "type": "command", "command": r#""D:/nitrosh/other.exe" hook claude-code"#
                 }),
                 JsonHookKind::Zcode => json!({
-                    "type": "process", "command": r"D:\fastsh\other.exe", "args": ["hook", "zcode"]
+                    "type": "process", "command": r"D:\nitrosh\other.exe", "args": ["hook", "zcode"]
                 }),
                 _ => unreachable!(),
             };
             fs::write(&settings, "{}").unwrap();
-            upsert_json_hook(&settings, kind, Path::new("fastsh.exe")).unwrap();
+            upsert_json_hook(&settings, kind, Path::new("nitrosh.exe")).unwrap();
             let mut root = read_json_object_or_empty(&settings).unwrap();
             let pointer = if kind == JsonHookKind::ClaudeCode {
                 "/hooks/PreToolUse"
@@ -8750,52 +8788,53 @@ model:
                 let hooks = entries[0]["hooks"].as_array().unwrap();
                 assert_eq!(hooks.len(), 2, "{root}");
                 assert_eq!(hooks[0], user_hook);
-                assert!(hooks[1]["command"].as_str().unwrap().contains("FastSH-x64.EXE"));
+                assert!(hooks[1]["command"].as_str().unwrap().contains("NitroSH-x64.EXE"));
             }
-            assert!(json_hook_has_fastsh(&settings, kind));
+            assert!(json_hook_has_nitrosh(&settings, kind));
             assert!(remove_json_hook(&settings, kind).unwrap());
             let root = read_json_object_or_empty(&settings).unwrap();
             assert_eq!(root.pointer(pointer).unwrap()[0]["hooks"], json!([user_hook]));
-            assert!(!json_hook_has_fastsh(&settings, kind));
+            assert!(!json_hook_has_nitrosh(&settings, kind));
         }
 
         // Claude Code commands pass through a shell: `$` and backticks are escaped and still
         // recognized; a native backslash before `$` is a directory boundary, not an escape.
         assert_eq!(
-            claude_code_hook_command(Path::new("D:/My $Tools/`bin`/fastsh.exe")),
-            r#""D:/My \$Tools/\`bin\`/fastsh.exe" hook claude-code"#
+            claude_code_hook_command(Path::new("D:/My $Tools/`bin`/nitrosh.exe")),
+            r#""D:/My \$Tools/\`bin\`/nitrosh.exe" hook claude-code"#
         );
         let item = |cmd: &str| json!({ "command": cmd });
-        let escaped = claude_code_hook_command(Path::new("D:/bin/fastsh$dev.exe"));
-        assert!(is_fastsh_json_hook_item(JsonHookKind::ClaudeCode, &item(&escaped)));
+        let escaped = claude_code_hook_command(Path::new("D:/bin/nitrosh$dev.exe"));
+        assert!(is_nitrosh_json_hook_item(JsonHookKind::ClaudeCode, &item(&escaped)));
         for not_ours in [
-            r#""D:\fastsh\$other.exe" hook claude-code"#,
-            r#""D:/fastsh/other.exe" hook claude-code"#,
-            "echo fastsh.exe hook claude-code",
-            r#""D:/fastsh.exe" hook claude-code --extra"#,
+            r#""D:\nitrosh\$other.exe" hook claude-code"#,
+            r#""D:/nitrosh/other.exe" hook claude-code"#,
+            "echo nitrosh.exe hook claude-code",
+            r#""D:/nitrosh.exe" hook claude-code --extra"#,
         ] {
             assert!(
-                !is_fastsh_json_hook_item(JsonHookKind::ClaudeCode, &item(not_ours)),
+                !is_nitrosh_json_hook_item(JsonHookKind::ClaudeCode, &item(not_ours)),
                 "{not_ours}"
             );
         }
-        assert!(is_fastsh_json_hook_item(
+        assert!(is_nitrosh_json_hook_item(
             JsonHookKind::ClaudeCode,
-            &item("fastsh hook claude-code")
+            &item("nitrosh hook claude-code")
         ));
-        assert!(!is_fastsh_json_hook_item(
+        assert!(!is_nitrosh_json_hook_item(
             JsonHookKind::Antigravity,
-            &item("fastsh hook antigravity")
+            &item("nitrosh hook antigravity")
         ));
 
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows install layout (nitrosh.exe / Start Menu / MSIX)
     #[test]
     fn install_no_copy_explicit_binary_and_managed_paths_issue121() {
         let (base, homes) = temp_homes("issue121_inplace");
-        let appdata_dir = homes.local_appdata.join("fastsh");
-        let appdata_exe = appdata_dir.join("fastsh.exe");
+        let appdata_dir = homes.local_appdata.join("nitrosh");
+        let appdata_exe = appdata_dir.join("nitrosh.exe");
         let shortcut = start_menu_shortcut_path(&homes);
 
         let zcode_dir = homes.user_profile.join(".zcode").join("cli");
@@ -8816,8 +8855,8 @@ model:
         // 1. `--no-copy`: no %LOCALAPPDATA% copy, no shortcut; MCP + hooks use the exe in place.
         let custom_dir = base.join("custom-bin");
         fs::create_dir_all(&custom_dir).unwrap();
-        let custom_exe = custom_dir.join("fastsh.exe");
-        fs::write(&custom_exe, b"fake-fastsh").unwrap();
+        let custom_exe = custom_dir.join("nitrosh.exe");
+        fs::write(&custom_exe, b"fake-nitrosh").unwrap();
         let dry = install(&custom_exe, true, &InstallBinaryMode::InPlace).unwrap();
         assert!(dry.contains("would use in place"), "{dry}");
         assert!(dry.contains("Start Menu: skipped (--no-copy)"), "{dry}");
@@ -8826,13 +8865,13 @@ model:
         assert!(!appdata_dir.exists() && !shortcut.exists());
         let custom_str = custom_exe.to_string_lossy().into_owned();
         let z = read(&zcode_cfg);
-        assert_eq!(z["mcp"]["servers"]["fastsh"]["command"].as_str(), Some(custom_str.as_str()));
+        assert_eq!(z["mcp"]["servers"]["nitrosh"]["command"].as_str(), Some(custom_str.as_str()));
         assert_eq!(
             z["hooks"]["events"]["PreToolUse"][0]["hooks"][0]["command"].as_str(),
             Some(custom_str.as_str())
         );
         assert_eq!(
-            read(&claude_cfg)["mcpServers"]["fastsh"]["command"].as_str(),
+            read(&claude_cfg)["mcpServers"]["nitrosh"]["command"].as_str(),
             Some(custom_str.as_str())
         );
         let cc_hook = read(&claude_settings)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
@@ -8842,19 +8881,19 @@ model:
         assert!(cc_hook.contains(&custom_str.replace('\\', "/")), "{cc_hook}");
         run_uninstall_with_paths(&homes, false).unwrap();
         let z = read(&zcode_cfg);
-        assert!(z["mcp"]["servers"].get("fastsh").is_none());
+        assert!(z["mcp"]["servers"].get("nitrosh").is_none());
         assert!(z.get("hooks").is_none(), "{z}");
 
-        // 2. `--binary <path>` with a custom `fastsh*.exe` name.
-        let home_bin = homes.user_profile.join("FastSH-x64.EXE");
-        fs::write(&home_bin, b"fake-home-fastsh").unwrap();
+        // 2. `--binary <path>` with a custom `nitrosh*.exe` name.
+        let home_bin = homes.user_profile.join("NitroSH-x64.EXE");
+        fs::write(&home_bin, b"fake-home-nitrosh").unwrap();
         let out = install(&custom_exe, false, &InstallBinaryMode::Explicit(home_bin.clone())).unwrap();
         assert!(out.contains("using --binary ->"), "{out}");
         assert!(out.contains("Start Menu: skipped (--binary)"), "{out}");
         assert!(!appdata_dir.exists() && !shortcut.exists());
         let z = read(&zcode_cfg);
         assert_eq!(
-            z["mcp"]["servers"]["fastsh"]["command"].as_str(),
+            z["mcp"]["servers"]["nitrosh"]["command"].as_str(),
             Some(home_bin.to_string_lossy().as_ref())
         );
         // Reinstall and uninstall both recognize the custom name (no duplicate / residue).
@@ -8863,15 +8902,15 @@ model:
         assert_eq!(cc["hooks"]["PreToolUse"].as_array().unwrap().len(), 1, "{cc}");
         assert_eq!(cc["hooks"]["PreToolUse"][0]["hooks"].as_array().unwrap().len(), 1, "{cc}");
         run_uninstall_with_paths(&homes, false).unwrap();
-        assert!(!json_hook_has_fastsh(&claude_settings, JsonHookKind::ClaudeCode));
-        assert!(!json_hook_has_fastsh(&zcode_cfg, JsonHookKind::Zcode));
+        assert!(!json_hook_has_nitrosh(&claude_settings, JsonHookKind::ClaudeCode));
+        assert!(!json_hook_has_nitrosh(&zcode_cfg, JsonHookKind::Zcode));
 
-        // 3. A `fastsh.exe` in a Scoop layout is used in place by default; an older
+        // 3. A `nitrosh.exe` in a Scoop layout is used in place by default; an older
         //    %LOCALAPPDATA% copy is reported, never overwritten.
-        let scoop_cur = base.join("scoop").join("apps").join("fastsh").join("current");
+        let scoop_cur = base.join("scoop").join("apps").join("nitrosh").join("current");
         fs::create_dir_all(&scoop_cur).unwrap();
-        let scoop_exe = scoop_cur.join("fastsh.exe");
-        fs::write(&scoop_exe, b"fake-scoop-fastsh").unwrap();
+        let scoop_exe = scoop_cur.join("nitrosh.exe");
+        fs::write(&scoop_exe, b"fake-scoop-nitrosh").unwrap();
         fs::create_dir_all(&appdata_dir).unwrap();
         fs::write(&appdata_exe, b"older-appdata-copy").unwrap();
         let out = install(&scoop_exe, false, &InstallBinaryMode::Default).unwrap();
@@ -8881,7 +8920,7 @@ model:
         assert_eq!(fs::read(&appdata_exe).unwrap(), b"older-appdata-copy");
         assert!(!shortcut.exists());
         assert_eq!(
-            read(&zcode_cfg)["mcp"]["servers"]["fastsh"]["command"].as_str(),
+            read(&zcode_cfg)["mcp"]["servers"]["nitrosh"]["command"].as_str(),
             Some(scoop_exe.to_string_lossy().as_ref())
         );
         run_uninstall_with_paths(&homes, false).unwrap();
@@ -8899,7 +8938,7 @@ model:
         assert!(dry.contains("would copy"), "{dry}");
 
         // 5. A hard link to the %LOCALAPPDATA% copy is the same file, not an "older copy".
-        let linked = custom_dir.join("fastsh-linked.exe");
+        let linked = custom_dir.join("nitrosh-linked.exe");
         fs::hard_link(&appdata_exe, &linked).unwrap();
         let dry = install(&linked, true, &InstallBinaryMode::InPlace).unwrap();
         assert!(!dry.contains("older copy still exists"), "{dry}");
@@ -8910,8 +8949,8 @@ model:
     #[test]
     fn install_binary_reports_only_retained_locked_old_copy_issue121() {
         let (base, _) = temp_homes("issue121_install_binary");
-        let src = base.join("src-fastsh.exe");
-        let dst = base.join("dst").join("fastsh.exe");
+        let src = base.join("src-nitrosh.exe");
+        let dst = base.join("dst").join("nitrosh.exe");
         fs::write(&src, b"v1").unwrap();
         assert_eq!(install_binary(&src, &dst).unwrap(), None);
         fs::write(&src, b"v2").unwrap();
@@ -8978,7 +9017,7 @@ model:
             "{\n",
             "  // Keep user comment\n",
             "  \"mcpServers\": {\n",
-            "    \"fastsh\": {\n",
+            "    \"nitrosh\": {\n",
             "      \"command\": \"old.exe\",\n",
             "      \"args\": [\"mcp\"],\n",
             "      \"disabled\": true,\n",
@@ -8992,7 +9031,7 @@ model:
             "}\n"
         );
         fs::write(&cfg_path, initial).unwrap();
-        assert!(!json_servers_has_fastsh(
+        assert!(!json_servers_has_nitrosh(
             initial,
             &["mcpServers"],
             JsonServerShape::AntigravityEager
@@ -9002,17 +9041,17 @@ model:
             &["mcpServers"],
             JsonServerShape::AntigravityEager,
             None,
-            Path::new(r"C:\fastsh\fastsh.exe"),
+            Path::new(r"C:\nitrosh\nitrosh.exe"),
             &["mcp".into()],
         )
         .unwrap();
         let after = fs::read_to_string(&cfg_path).unwrap();
         assert!(after.contains("// Keep user comment"), "{after}");
-        assert!(json_servers_has_fastsh(&after, &["mcpServers"], JsonServerShape::AntigravityEager));
+        assert!(json_servers_has_nitrosh(&after, &["mcpServers"], JsonServerShape::AntigravityEager));
         let val = parse_json_str(&after).unwrap();
-        let f = &val["mcpServers"]["fastsh"];
+        let f = &val["mcpServers"]["nitrosh"];
         assert!(f.get("disabled").is_none());
-        assert_eq!(f["command"], r"C:\fastsh\fastsh.exe");
+        assert_eq!(f["command"], r"C:\nitrosh\nitrosh.exe");
         assert_eq!(f["tools"]["run"], json!({ "eager": false, "background": true }));
         assert_eq!(f["tools"]["custom_tool"]["eager"], true);
         assert_eq!(f["tools"]["run_batch"]["eager"], true);
@@ -9030,15 +9069,15 @@ model:
         fs::write(agy_cfg_dir.join("mcp_config.json"), "{}").unwrap();
         let wf_dir = homes.user_profile.join(".gemini").join("antigravity").join("global_workflows");
         fs::create_dir_all(&wf_dir).unwrap();
-        let legacy_wf = wf_dir.join("fastsh.md");
-        let legacy_body = "# fastsh Usage (Windows)\n- old call_mcp_tool guidance\n";
+        let legacy_wf = wf_dir.join("nitrosh.md");
+        let legacy_body = "# nitrosh Usage (Windows)\n- old call_mcp_tool guidance\n";
         let exe = std::env::current_exe().unwrap();
         let only = ["antigravity".to_string()];
 
         // A user-owned workflow with the same name is never touched.
-        fs::write(&legacy_wf, "# My own fastsh notes\n").unwrap();
+        fs::write(&legacy_wf, "# My own nitrosh notes\n").unwrap();
         run_install_filtered(&homes, &exe, false, None, true, false, Some(&only)).unwrap();
-        assert_eq!(fs::read_to_string(&legacy_wf).unwrap(), "# My own fastsh notes\n");
+        assert_eq!(fs::read_to_string(&legacy_wf).unwrap(), "# My own nitrosh notes\n");
         run_uninstall_with_paths(&homes, false).unwrap();
         assert!(legacy_wf.is_file());
 
@@ -9051,23 +9090,23 @@ model:
         assert!(dry.contains("would remove legacy"), "{dry}");
         assert!(legacy_wf.is_file());
 
-        // --with-rules upgrade writes the skill and removes the stale fastsh-generated workflow.
+        // --with-rules upgrade writes the skill and removes the stale nitrosh-generated workflow.
         let out = run_install_filtered(&homes, &exe, false, None, true, false, Some(&only)).unwrap();
-        let skill_dir = agy_cfg_dir.join("skills").join("fastsh");
+        let skill_dir = agy_cfg_dir.join("skills").join("nitrosh");
         let skill = skill_dir.join("SKILL.md");
         assert!(skill.is_file(), "{out}");
         assert!(out.contains("SKILL.md") && out.contains("removed legacy"), "{out}");
         assert!(!legacy_wf.exists());
         let skill_txt = fs::read_to_string(&skill).unwrap();
-        assert!(skill_txt.starts_with("---\nname: fastsh\n"), "{skill_txt}");
-        assert!(skill_txt.contains("call_mcp_tool") && skill_txt.contains("mcp_fastsh_run_batch"));
+        assert!(skill_txt.starts_with("---\nname: nitrosh\n"), "{skill_txt}");
+        assert!(skill_txt.contains("call_mcp_tool") && skill_txt.contains("mcp_nitrosh_run_batch"));
         let cfg: Value = serde_json::from_str(
             &fs::read_to_string(agy_cfg_dir.join("mcp_config.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(cfg["mcpServers"]["fastsh"]["tools"]["session"]["eager"], true);
+        assert_eq!(cfg["mcpServers"]["nitrosh"]["tools"]["session"]["eager"], true);
 
-        // Uninstall: a legacy copy that reappeared is removed; skills/fastsh/ goes only when empty.
+        // Uninstall: a legacy copy that reappeared is removed; skills/nitrosh/ goes only when empty.
         fs::write(&legacy_wf, legacy_body).unwrap();
         let dry_un = run_uninstall_with_paths(&homes, true).unwrap();
         assert!(dry_un.contains("SKILL.md") && dry_un.contains("global_workflows"), "{dry_un}");
@@ -9077,7 +9116,7 @@ model:
         assert!(agy_cfg_dir.join("skills").exists());
 
         fs::create_dir_all(&skill_dir).unwrap();
-        fs::write(&skill, "---\nname: fastsh\n---\n").unwrap();
+        fs::write(&skill, "---\nname: nitrosh\n---\n").unwrap();
         let note = skill_dir.join("notes.txt");
         fs::write(&note, "keep me").unwrap();
         run_uninstall_with_paths(&homes, false).unwrap();

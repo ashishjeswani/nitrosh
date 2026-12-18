@@ -18,6 +18,9 @@ pub(crate) enum PathAccess {
 /// Checked centrally so built-in readers never touch `symlink_metadata("NUL")` (`os error 1`)
 /// and never join `"NUL"` onto `cwd` under `--root`.
 pub(crate) fn is_null_device(raw: &str) -> bool {
+    if !cfg!(windows) {
+        return raw == "/dev/null";
+    }
     raw.eq_ignore_ascii_case("/dev/null")
         || raw.eq_ignore_ascii_case("nul")
         || raw.eq_ignore_ascii_case(r"\\.\nul")
@@ -41,7 +44,7 @@ impl ExecCtx {
     ) -> Result<PathBuf, String> {
         // The null device is neither inside nor outside `--root`: never join it onto `cwd`.
         if is_null_device(raw) {
-            return Ok(PathBuf::from("NUL"));
+            return Ok(PathBuf::from(NULL_DEVICE));
         }
         let candidate = resolve_arg_path(cwd, raw);
         let resolved = match &self.root {
@@ -64,7 +67,7 @@ impl ExecCtx {
             },
             None => candidate,
         };
-        if access != PathAccess::Read {
+        if cfg!(windows) && access != PathAccess::Read {
             if let Some(bad) = raw_win32_trailing_dot_or_space_segment(raw) {
                 return Err(format!(
                     "Windows trailing dot or space not allowed in '{raw}' (segment '{bad}')"
@@ -104,6 +107,15 @@ impl ExecCtx {
 /// Normalizes `/f/...`, `F:/...`, and `F:\...` into a native Windows `PathBuf`.
 /// Passes surrounding whitespace through verbatim: quoting decides the filename,
 /// while directory entry points (`resolve_cwd`, CLI `--cwd`, `SessionManager`) trim explicitly.
+#[cfg(not(windows))]
+pub fn normalize_windows_path(raw: &str) -> PathBuf {
+    PathBuf::from(raw)
+}
+
+/// Platform null device path.
+pub(crate) const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
+
+#[cfg(windows)]
 pub fn normalize_windows_path(raw: &str) -> PathBuf {
     let bytes = raw.as_bytes();
     if bytes.len() >= 2 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() {
@@ -328,6 +340,10 @@ pub(crate) fn raw_implies_dir_target(raw: &str) -> bool {
 /// reserved DOS device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`,
 /// `LPT1`..`LPT9`, `CONIN$`, `CONOUT$`) on file-creation / write paths.
 pub(crate) fn validate_safe_write_path_components(path: &Path, allow_nul: bool) -> io::Result<()> {
+    // NTFS-only hazards (ADS `:`, trailing dot/space, CON/NUL/...) are ordinary names on POSIX.
+    if !cfg!(windows) {
+        return Ok(());
+    }
     for comp in path.components() {
         if let Component::Normal(seg) = comp {
             let s = seg.to_string_lossy();
@@ -365,6 +381,9 @@ pub(crate) fn validate_safe_write_path_components(path: &Path, allow_nul: bool) 
 }
 
 fn is_windows_reserved_device_name(stem: &str, allow_nul: bool) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
     if allow_nul && stem.eq_ignore_ascii_case("NUL") {
         return false;
     }
@@ -607,7 +626,7 @@ pub fn resolve_cwd(cwd: Option<&str>) -> anyhow::Result<PathBuf> {
 
 pub(crate) fn resolve_arg_path(cwd: &Path, raw: &str) -> PathBuf {
     if is_null_device(raw) {
-        return PathBuf::from("NUL");
+        return PathBuf::from(NULL_DEVICE);
     }
     let p = normalize_windows_path(raw);
     if p.is_absolute() || matches!(p.components().next(), Some(Component::Prefix(_))) {
@@ -621,6 +640,7 @@ pub(crate) fn resolve_arg_path(cwd: &Path, raw: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn null_device_operands_never_join_cwd() {
         let cwd = Path::new(r"C:\work\proj");
@@ -635,6 +655,7 @@ mod tests {
         assert_eq!(resolve_arg_path(cwd, "sub/x"), cwd.join(r"sub\x"));
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn resolve_path_null_device_bypasses_root_join() {
         let root = std::env::temp_dir();

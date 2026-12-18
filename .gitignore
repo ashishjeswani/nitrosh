@@ -6,14 +6,14 @@
 *.exe
 *.pdb
 *.bak
-*.fastsh.bak
+*.nitrosh.bak
 *.old.*
 
 # Secrets, logs, and temporary spill files
 .env
 .env.*
 *.log
-fastsh-out-*.txt
+nitrosh-out-*.txt
 
 # OS & editor junk
 .DS_Store

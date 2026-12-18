@@ -403,7 +403,7 @@ fn looks_like_powershell_cmdlet(raw: &str) -> bool {
 fn format_command_not_found(raw: &str) -> String {
     if looks_like_powershell_cmdlet(raw) {
         format!(
-            "{raw}: command not found (PowerShell cmdlet — fastsh executes POSIX commands like ls, fd, rg, cat, jq; use POSIX built-ins or fall back to pwsh)"
+            "{raw}: command not found (PowerShell cmdlet — nitrosh executes POSIX commands like ls, fd, rg, cat, jq; use POSIX built-ins or fall back to pwsh)"
         )
     } else {
         format!("{raw}: command not found")
@@ -885,7 +885,7 @@ fn create_overlapped_pipe_pair() -> Result<(OwnedHandle, OwnedHandle, String), S
     let pid = std::process::id();
     let seq = PIPE_SEQ.fetch_add(1, Ordering::Relaxed);
     let rand = RandomState::new().build_hasher().finish();
-    let pipe_name = format!(r"\\.\pipe\fastsh-{pid}-{seq}-{rand:016x}");
+    let pipe_name = format!(r"\\.\pipe\nitrosh-{pid}-{seq}-{rand:016x}");
     let pipe_w = to_wide_null(OsStr::new(&pipe_name));
 
     let sa_server = SECURITY_ATTRIBUTES {
@@ -2220,7 +2220,7 @@ mod tests {
 
     #[test]
     fn resolve_executable_prefers_pathext_over_extensionless_shim() {
-        let base = std::env::temp_dir().join(format!("fastsh_rw_pathext_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rw_pathext_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let bin = base.join("bin");
         std::fs::create_dir_all(&bin).unwrap();
@@ -2277,7 +2277,7 @@ mod tests {
 
     #[test]
     fn cmd_batch_shim_executes_without_expanding_percent_vars() {
-        let base = std::env::temp_dir().join(format!("fastsh_rw_pct_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rw_pct_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let bat = base.join("echo_arg.cmd");
@@ -2337,7 +2337,7 @@ mod tests {
 
     #[test]
     fn resolve_executable_filters_non_exec_honors_env_pathext_dotted_and_stale_cache() {
-        let base = std::env::temp_dir().join(format!("fastsh_rw_res_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rw_res_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let dir1 = base.join("d1");
         let dir2 = base.join("d2");
@@ -2386,7 +2386,7 @@ mod tests {
 
     #[test]
     fn path_cache_keeps_cwd_prefix_dir_when_cwd_is_a_path_entry() {
-        let base = std::env::temp_dir().join(format!("fastsh_rw_cwdpath_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rw_cwdpath_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let dir1 = base.join("d1");
         let dir2 = base.join("d2");
@@ -2417,8 +2417,8 @@ mod tests {
     fn overlapped_named_pipe_is_unique_and_single_instance() {
         let (s1, c1, name1) = create_overlapped_pipe_pair().unwrap();
         let (s2, c2, name2) = create_overlapped_pipe_pair().unwrap();
-        assert!(name1.starts_with(r"\\.\pipe\fastsh-"));
-        assert!(name2.starts_with(r"\\.\pipe\fastsh-"));
+        assert!(name1.starts_with(r"\\.\pipe\nitrosh-"));
+        assert!(name2.starts_with(r"\\.\pipe\nitrosh-"));
         assert_ne!(name1, name2);
 
         // nMaxInstances = 1: a second CreateFileW on pipe 1 must fail while instance 1 is connected.
@@ -2529,6 +2529,7 @@ mod tests {
         assert_eq!(utf8_sink.take_bytes(), b"a");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn managed_child_timeout_and_abort_event_cancel_cleanly() {
         let comspec = resolve_comspec(&cached_process_env());
@@ -2589,6 +2590,7 @@ mod tests {
         assert!(t1.elapsed() < Duration::from_secs(2), "abort took {:?}", t1.elapsed());
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn managed_child_reaps_orphan_helper_via_job_iocp() {
         let comspec = resolve_comspec(&cached_process_env());
@@ -2628,15 +2630,15 @@ mod tests {
     #[test]
     fn build_env_block_cached_reuses_identical_and_rebuilds_on_change() {
         let mut env1 = HashMap::new();
-        env1.insert(OsString::from("FASTSH_ENV_TEST_A"), OsString::from("1"));
-        env1.insert(OsString::from("FASTSH_ENV_TEST_B"), OsString::from("two"));
+        env1.insert(OsString::from("NITROSH_ENV_TEST_A"), OsString::from("1"));
+        env1.insert(OsString::from("NITROSH_ENV_TEST_B"), OsString::from("two"));
 
         let b1 = build_env_block_cached(&env1);
         let b2 = build_env_block_cached(&env1);
         assert!(Arc::ptr_eq(&b1, &b2), "identical env map should reuse Arc block");
 
         let mut env2 = env1.clone();
-        env2.insert(OsString::from("FASTSH_ENV_TEST_B"), OsString::from("changed"));
+        env2.insert(OsString::from("NITROSH_ENV_TEST_B"), OsString::from("changed"));
         let b3 = build_env_block_cached(&env2);
         assert!(!Arc::ptr_eq(&b1, &b3), "mutated env map must rebuild block");
         assert_ne!(*b1, *b3);
@@ -2645,7 +2647,7 @@ mod tests {
     #[test]
     fn path_cache_local_cwd_shadows_global_hit() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_path_shadow_{}",
+            "nitrosh_path_shadow_{}",
             std::process::id()
         ));
         let dir_global = base.join("global_bin");
@@ -2656,7 +2658,7 @@ mod tests {
         std::fs::create_dir_all(&dir_cwd1).unwrap();
         std::fs::create_dir_all(&dir_cwd2).unwrap();
 
-        let tool_name = "fastsh_shadow_probe_tool";
+        let tool_name = "nitrosh_shadow_probe_tool";
         let global_cmd = dir_global.join(format!("{tool_name}.cmd"));
         let local_cmd = dir_cwd2.join(format!("{tool_name}.cmd"));
         std::fs::write(&global_cmd, "@echo global\r\n").unwrap();

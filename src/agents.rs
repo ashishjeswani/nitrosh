@@ -15,7 +15,7 @@ pub enum JsonServerShape {
     /// An existing user-customized `tools` array is preserved on re-install.
     CopilotLocal,
     /// Antigravity 2.0: `{ "command": "<exe>", "args": [...], "tools": { "run": {"eager": true},
-    /// "run_batch": {"eager": true}, "session": {"eager": true} } }` so `mcp_fastsh_*` load directly.
+    /// "run_batch": {"eager": true}, "session": {"eager": true} } }` so `mcp_nitrosh_*` load directly.
     /// Existing user entries in `tools` are preserved; install clears `"disabled": true`.
     AntigravityEager,
 }
@@ -127,16 +127,16 @@ pub enum RuntimeEnvRule {
     KeyValueContains { key: &'static str, substr: &'static str },
 }
 
-/// Tool-name style used when rendering fastsh usage rules for a host.
+/// Tool-name style used when rendering nitrosh usage rules for a host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleNaming {
-    /// Antigravity: eager `mcp_fastsh_run` / `mcp_fastsh_run_batch` / `mcp_fastsh_session` names
-    /// when the host honors `tools.*.eager`, with the `call_mcp_tool` (`ServerName: "fastsh"`)
+    /// Antigravity: eager `mcp_nitrosh_run` / `mcp_nitrosh_run_batch` / `mcp_nitrosh_session` names
+    /// when the host honors `tools.*.eager`, with the `call_mcp_tool` (`ServerName: "nitrosh"`)
     /// convention as the fallback for hosts or subagents that do not.
     Antigravity,
-    /// Host surfaces fastsh tools as `mcp__fastsh__run` (Claude Code, DSH, Pi).
+    /// Host surfaces nitrosh tools as `mcp__nitrosh__run` (Claude Code, DSH, Pi).
     DoubleUnderscore,
-    /// Oh-My-Pi's MCP bridge mints `mcp__<server>_<tool>` names (`mcp__fastsh_run`).
+    /// Oh-My-Pi's MCP bridge mints `mcp__<server>_<tool>` names (`mcp__nitrosh_run`).
     Omp,
     /// Unprefixed names (`run`, `run_batch`, `session`).
     Plain,
@@ -151,7 +151,7 @@ pub enum RuleFormat {
     MarkedBlock {
         naming: RuleNaming,
     },
-    /// Progressive-disclosure skill file owned by fastsh (e.g. `.gemini/config/skills/fastsh/SKILL.md`).
+    /// Progressive-disclosure skill file owned by nitrosh (e.g. `.gemini/config/skills/nitrosh/SKILL.md`).
     SkillFile {
         naming: RuleNaming,
     },
@@ -249,18 +249,18 @@ pub const AGENTS: &[AgentSpec] = &[
         rules: &[
             AgentRuleSpec {
                 base: HomeBase::UserProfile,
-                rel_path: &[".gemini", "config", "rules", "fastsh.md"],
+                rel_path: &[".gemini", "config", "rules", "nitrosh.md"],
                 format: RuleFormat::OwnedFile {
                     always_on_frontmatter: true,
                     naming: RuleNaming::Antigravity,
                 },
                 requires_dir: None,
             },
-            // Replaces the legacy `~/.gemini/antigravity/global_workflows/fastsh.md`, which
+            // Replaces the legacy `~/.gemini/antigravity/global_workflows/nitrosh.md`, which
             // install `--with-rules` and uninstall both remove.
             AgentRuleSpec {
                 base: HomeBase::UserProfile,
-                rel_path: &[".gemini", "config", "skills", "fastsh", "SKILL.md"],
+                rel_path: &[".gemini", "config", "skills", "nitrosh", "SKILL.md"],
                 format: RuleFormat::SkillFile {
                     naming: RuleNaming::Antigravity,
                 },
@@ -307,7 +307,7 @@ pub const AGENTS: &[AgentSpec] = &[
         },
         rules: &[AgentRuleSpec {
             base: HomeBase::ClaudeConfigDir,
-            rel_path: &["rules", "fastsh.md"],
+            rel_path: &["rules", "nitrosh.md"],
             format: RuleFormat::OwnedFile {
                 always_on_frontmatter: false,
                 naming: RuleNaming::DoubleUnderscore,
@@ -689,7 +689,7 @@ pub const AGENTS: &[AgentSpec] = &[
         hook: Some(AgentHookSpec {
             kind: AgentHookKind::OmpGuardTs,
             base: HomeBase::OmpAgentHome,
-            rel_path: &["extensions", "fastsh-guard.ts"],
+            rel_path: &["extensions", "nitrosh-guard.ts"],
         }),
     },
     // 15. Pi
@@ -734,7 +734,7 @@ pub const AGENTS: &[AgentSpec] = &[
         hook: Some(AgentHookSpec {
             kind: AgentHookKind::PiGuardTs,
             base: HomeBase::PiAgentHome,
-            rel_path: &["extensions", "fastsh-guard.ts"],
+            rel_path: &["extensions", "nitrosh-guard.ts"],
         }),
     },
     // 16. OpenClaw
@@ -1102,7 +1102,7 @@ pub fn normalize_client(raw: &str) -> String {
     if low.is_empty() {
         return "other".to_string();
     }
-    if low == "cli" || low == "fastsh-cli" {
+    if low == "cli" || low == "nitrosh-cli" {
         return "cli".to_string();
     }
     for agent in AGENTS {
@@ -1607,7 +1607,7 @@ mod tests {
         assert_eq!(normalize_client("Claude Desktop"), "claude-desktop");
         assert_eq!(normalize_client("agy"), "antigravity");
         assert_eq!(normalize_client("agy-cli"), "antigravity");
-        assert_eq!(normalize_client("fastsh-cli"), "cli");
+        assert_eq!(normalize_client("nitrosh-cli"), "cli");
         assert_eq!(normalize_client("omp"), "oh-my-pi");
         assert_eq!(normalize_client("oh-my-pi"), "oh-my-pi");
         assert_eq!(normalize_client("omp-cli"), "oh-my-pi");

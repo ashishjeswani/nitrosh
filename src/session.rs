@@ -1968,23 +1968,23 @@ impl DoctorTempFixture {
         static DOCTOR_SEQ: AtomicU64 = AtomicU64::new(1);
         let pid = std::process::id();
         let seq = DOCTOR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("fastsh_doctor_{pid}_{seq}"));
+        let dir = std::env::temp_dir().join(format!("nitrosh_doctor_{pid}_{seq}"));
         let _ = std::fs::remove_dir_all(&dir);
         let sub = dir.join("src");
         std::fs::create_dir_all(&sub).ok()?;
         std::fs::write(
             sub.join("main.rs"),
-            "fn main() {\n    println!(\"fastsh doctor probe\");\n}\n",
+            "fn main() {\n    println!(\"nitrosh doctor probe\");\n}\n",
         )
         .ok()?;
         std::fs::write(
             sub.join("lib.rs"),
-            "pub const NAME: &str = \"fastsh\";\npub fn check() -> bool { true }\n",
+            "pub const NAME: &str = \"nitrosh\";\npub fn check() -> bool { true }\n",
         )
         .ok()?;
         std::fs::write(
             dir.join("README.md"),
-            "# fastsh fixture\nDisposable probe directory for fastsh doctor.\n",
+            "# nitrosh fixture\nDisposable probe directory for nitrosh doctor.\n",
         )
         .ok()?;
         Some(Self { path: dir })
@@ -2015,6 +2015,24 @@ impl Drop for DoctorTempFixture {
 }
 
 /// Runs a ~1-second latency profiler + Windows 11 Dev Drive & tool check.
+
+/// Smallest external spawn used by `doctor` to measure raw process-launch latency.
+const DOCTOR_EXTERNAL_CMD: &str = if cfg!(windows) { "cmd /c exit 0" } else { "/usr/bin/true" };
+/// Baseline: what an agent pays per tool call when it starts a fresh shell instead of nitrosh.
+const DOCTOR_BASELINE_LABEL: &str = if cfg!(windows) {
+    "powershell 5.1 (-NoProfile)"
+} else {
+    "fresh $SHELL -c (agent baseline)"
+};
+
+fn doctor_shell_baseline_cmd() -> String {
+    if cfg!(windows) {
+        return "powershell -NoProfile -NonInteractive -Command exit 0".to_string();
+    }
+    let sh = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+    format!("{sh} -c 'exit 0'")
+}
+
 pub async fn run_doctor() -> String {
     let total_start = Instant::now();
     let cpus = std::thread::available_parallelism()
@@ -2026,10 +2044,16 @@ pub async fn run_doctor() -> String {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
     let mut report = String::new();
-    report.push_str("fastsh doctor\n");
+    report.push_str("nitrosh doctor\n");
     report.push_str("=============\n");
     report.push_str(&format!("Binary:   {exe_path}\n"));
-    report.push_str(&format!("OS / CPU: Windows · {cpus} logical threads\n"));
+    let os_label = match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    };
+    report.push_str(&format!("OS / CPU: {os_label} ({}) · {cpus} logical threads\n", std::env::consts::ARCH));
     report.push_str(&format!("CWD:      {}\n", cwd.display()));
     report.push_str(&format!("Web search: {}\n", crate::web::search_provider_status()));
 
@@ -2038,6 +2062,8 @@ pub async fn run_doctor() -> String {
             report.push_str(&format!(
                 "Storage:  {root} ({fs_name} Dev Drive — optimal for fast builds & Defender async scan)\n"
             ));
+        } else if !cfg!(windows) {
+            report.push_str(&format!("Storage:  {root} ({fs_name})\n"));
         } else {
             report.push_str(&format!(
                 "Storage:  {root} ({fs_name} — tip: a Windows 11 ReFS Dev Drive or Defender folder exclusion cuts antivirus scan pauses on tiny spawns)\n"
@@ -2045,7 +2071,7 @@ pub async fn run_doctor() -> String {
         }
     }
 
-    // Isolate all filesystem probes inside a tiny disposable temp fixture so `fastsh doctor`
+    // Isolate all filesystem probes inside a tiny disposable temp fixture so `nitrosh doctor`
     // never triggers repo-wide `rg` or `ls` walks on arbitrary `cwd`.
     let fixture = DoctorTempFixture::create();
     let probe_cwd: Option<String> = fixture
@@ -2082,14 +2108,14 @@ pub async fn run_doctor() -> String {
     let burst_out = shell::run_batch(jobs, None).await;
 
     // 2b. Piped rg self-check & 6x parallel rg (cold vs warm cache on tiny disposable fixture)
-    let pipe_rg = shell::run_command("echo fastsh_ok | rg fastsh_ok", probe_cwd_ref, None).await;
+    let pipe_rg = shell::run_command("echo nitrosh_ok | rg nitrosh_ok", probe_cwd_ref, None).await;
     let pipe_ok = pipe_rg
-        .map(|o| o.exit_code == 0 && o.stdout.trim() == "fastsh_ok")
+        .map(|o| o.exit_code == 0 && o.stdout.trim() == "nitrosh_ok")
         .unwrap_or(false);
     let rg_jobs: Vec<BatchJob> = (0..6)
         .map(|_| BatchJob {
             id: None,
-            cmd: "rg -c \"fastsh\" .".to_string(),
+            cmd: "rg -c \"nitrosh\" .".to_string(),
             cwd: probe_cwd.clone(),
             timeout_ms: Some(5000),
             after: Vec::new(),
@@ -2107,7 +2133,7 @@ pub async fn run_doctor() -> String {
     let mut ext_samples = Vec::with_capacity(5);
     for _ in 0..5 {
         let t = Instant::now();
-        let _ = shell::run_command("cmd /c exit 0", temp_cwd_ref, None).await;
+        let _ = shell::run_command(DOCTOR_EXTERNAL_CMD, temp_cwd_ref, None).await;
         ext_samples.push(t.elapsed().as_secs_f64() * 1000.0);
     }
     ext_samples.sort_by(|a, b| a.total_cmp(b));
@@ -2115,8 +2141,9 @@ pub async fn run_doctor() -> String {
 
     // 4. PowerShell 5.1 baseline (1 run — run in temp_dir so powershell/conhost handles never lock `fixture`)
     let ps_t = Instant::now();
+    let baseline_cmd = doctor_shell_baseline_cmd();
     let ps_res = shell::run_command(
-        "powershell -NoProfile -NonInteractive -Command exit 0",
+        &baseline_cmd,
         temp_cwd_ref,
         Some(5000),
     )
@@ -2125,7 +2152,7 @@ pub async fn run_doctor() -> String {
     let ps_note = match ps_res {
         Ok(o) if o.exit_code == 0 => {
             let ratio = ps_ms / builtin_med.max(0.05);
-            format!("{ps_ms:.1} ms ({ratio:.0}x slower than fastsh built-in)")
+            format!("{ps_ms:.1} ms ({ratio:.0}x slower than nitrosh built-in)")
         }
         _ => "unavailable".to_string(),
     };
@@ -2147,8 +2174,11 @@ pub async fn run_doctor() -> String {
         "  piped `| rg` self-test:            {}\n",
         if pipe_ok { "PASS" } else { "FAIL" }
     ));
-    report.push_str(&format!("  external (cmd /c exit, median 5):  {ext_med:.2} ms\n"));
-    report.push_str(&format!("  powershell 5.1 (-NoProfile):       {ps_note}\n"));
+    report.push_str(&format!(
+        "  {:<35}{ext_med:.2} ms\n",
+        "external spawn (median of 5):".to_string()
+    ));
+    report.push_str(&format!("  {:<35}{ps_note}\n", format!("{DOCTOR_BASELINE_LABEL}:")));
     report.push_str(&format!(
         "  workspace cache:                   enabled={} (trees={}, entries={}, lru={}KB, hits={}, misses={})\n",
         workspace_cache::global().is_enabled(),
@@ -2160,7 +2190,7 @@ pub async fn run_doctor() -> String {
     ));
 
     report.push_str("\nTools on PATH:\n");
-    for tool in ["git", "python", "node", "cargo"] {
+    for tool in ["git", if cfg!(windows) { "python" } else { "python3" }, "node", "cargo"] {
         match which::which(tool) {
             Ok(p) => report.push_str(&format!("  {tool:<7} -> {}\n", p.display())),
             Err(_) => report.push_str(&format!("  {tool:<7} -> not found\n")),
@@ -2176,6 +2206,8 @@ pub async fn run_doctor() -> String {
 mod tests {
     use super::*;
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn session_start_wait_for_banner_and_kill_work() {
         let mgr = SessionManager::new();
@@ -2199,6 +2231,7 @@ mod tests {
         assert!(killed.contains("killed"));
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn kill_unblocks_full_stdin_pipe_writer_without_deadlock() {
         let mgr = Arc::new(SessionManager::new());
@@ -2237,6 +2270,8 @@ mod tests {
         assert!(write_res.is_err(), "expected blocked write to fail once killed");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn wait_for_port_rejects_preexisting_listener_and_exited_process_never_false_matches() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2279,6 +2314,8 @@ mod tests {
         );
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn max_sessions_enforced_auto_reaps_exited_and_list_works() {
         let mgr = SessionManager::with_max_sessions(2);
@@ -2327,6 +2364,7 @@ mod tests {
         assert!(s5.contains("started"));
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn session_manager_drop_handles_poisoned_mutex_without_panic() {
         let mgr = Arc::new(SessionManager::new());
@@ -2344,6 +2382,8 @@ mod tests {
         drop(mgr);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn session_streams_stdout_and_stderr_and_records_fast_exit_via_managed_child() {
         let mgr = SessionManager::new();
@@ -2370,6 +2410,8 @@ mod tests {
         assert!(listed.contains("exited 3"), "list missing exited 3: {listed:?}");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn session_interactive_write_and_read_roundtrip() {
         let mgr = SessionManager::new();
@@ -2394,6 +2436,8 @@ mod tests {
         assert!(killed.contains("killed"), "got: {killed:?}");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn wait_for_timeout_footer_reminds_caller_session_still_running_on_start_read_write() {
         let mgr = SessionManager::new();
@@ -2454,10 +2498,12 @@ mod tests {
         assert!(!exited.contains("session still running"), "got: {exited:?}");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn session_routes_env_vars_and_question_bracket_args_without_raw_cmd() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_session_route_{}_{}",
+            "nitrosh_session_route_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2704,7 +2750,7 @@ mod tests {
     #[tokio::test]
     async fn doctor_is_isolated_from_cwd_and_excludes_domain_tools() {
         let report = run_doctor().await;
-        assert!(report.contains("fastsh doctor"), "got: {report}");
+        assert!(report.contains("nitrosh doctor"), "got: {report}");
         assert!(
             report.contains("piped `| rg` self-test:") && report.contains("PASS"),
             "missing piped | rg PASS marker: {report}"
@@ -2720,7 +2766,7 @@ mod tests {
             .filter(|e| {
                 e.file_name()
                     .to_string_lossy()
-                    .starts_with(&format!("fastsh_doctor_{}_", std::process::id()))
+                    .starts_with(&format!("nitrosh_doctor_{}_", std::process::id()))
             })
             .collect();
         assert!(
@@ -3189,6 +3235,8 @@ mod tests {
         assert!(m_ring, "post-eviction fresh token must match when base_offset > start_cursor");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn live_session_write_wait_for_ignores_stale_marker_and_matches_fresh() {
         let mgr = SessionManager::new();
@@ -3408,6 +3456,8 @@ mod tests {
         }
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn wait_for_allows_cr_lf_and_multiline_regexes_while_keeping_crlf_anchors_issue96() {
         // 1. Exact #96 repro (`\r?\n`), strict `\r\n`, literal `\n`, bare `\r`, `\s+`, and `(?s)`.
@@ -3629,13 +3679,14 @@ mod tests {
         assert!(!cache.contains_key(&long));
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn env_prefixed_command_never_falls_back_to_raw_cmd_issue133() {
         let env = runner_win::cached_process_env();
         let dir = std::env::temp_dir();
         for cmd in [
-            "FASTSH_REPRO=demo node app.js > out.txt 2>&1",
-            "FASTSH_REPRO=demo node app.js 2>&1 > out.txt",
+            "NITROSH_REPRO=demo node app.js > out.txt 2>&1",
+            "NITROSH_REPRO=demo node app.js 2>&1 > out.txt",
             "FOO=1 echo hi > out.txt",
             "  _X1=1 echo a && echo b",
         ] {
@@ -3654,6 +3705,8 @@ mod tests {
         assert!(!starts_with_env_assignment("=x"));
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn concurrent_write_wait_for_and_read_do_not_steal_each_other_output() {
         let mgr = Arc::new(SessionManager::new());
@@ -3741,6 +3794,8 @@ mod tests {
         let _ = mgr.kill(&id);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn fire_and_forget_write_wakes_blocked_read_and_start_output_is_not_stolen() {
         let mgr = Arc::new(SessionManager::new());
@@ -3808,6 +3863,8 @@ mod tests {
         let _ = mgr.kill(&id3);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn queued_read_reports_busy_and_gets_full_wait_budget_after_admission() {
         let mgr = Arc::new(SessionManager::new());
@@ -3851,6 +3908,8 @@ mod tests {
         let _ = mgr.kill(&id);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn stdin_contention_respects_deadline_zero_wait_and_cancellation_without_delivery() {
         use std::sync::mpsc::channel;
@@ -3925,6 +3984,8 @@ mod tests {
         mgr.kill(&id).unwrap();
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn stdin_cursor_includes_output_arriving_during_contention() {
         let mgr = SessionManager::new();
@@ -3975,6 +4036,8 @@ mod tests {
         mgr.kill(&id).unwrap();
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn queued_write_timeout_and_cancel_do_not_send_stdin_and_holder_cancel_preserves_buffer() {
         let mgr = Arc::new(SessionManager::new());
@@ -4046,6 +4109,8 @@ mod tests {
         let _ = mgr.kill(&id);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn kill_during_regex_snapshot_gap_avoids_deadlock_fake_hit_and_duplicate_tail() {
         let mgr = Arc::new(SessionManager::new());
@@ -4160,6 +4225,8 @@ mod tests {
         }
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn capacity_reap_lets_queued_consumer_drain_final_output() {
         let mgr = Arc::new(SessionManager::with_max_sessions(1));
@@ -4200,5 +4267,114 @@ mod tests {
         if let Some(id2) = s2.split_whitespace().nth(1) {
             let _ = mgr.kill(id2);
         }
+    }
+}
+
+/// POSIX counterparts of the Windows `cmd.exe`-based session tests above.
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn id_of(out: &str) -> String {
+        out.split_whitespace().nth(1).expect("session id").to_string()
+    }
+
+    #[test]
+    fn start_wait_for_banner_and_kill() {
+        let mgr = SessionManager::new();
+        let out = mgr
+            .start_with_root_opts(
+                "sh -c 'echo BEFORE_TOKEN; sleep 30'",
+                None,
+                None,
+                Some("BEFORE_TOKEN"),
+                Some(3000),
+            )
+            .unwrap();
+        assert!(out.contains("BEFORE_TOKEN"), "{out}");
+        assert!(!out.contains("wait_for timed out"), "{out}");
+        let killed = mgr.kill(&id_of(&out)).unwrap();
+        assert!(killed.contains("killed"), "{killed}");
+    }
+
+    #[test]
+    fn streams_stdout_stderr_and_records_exit_code() {
+        let mgr = SessionManager::new();
+        let mut combined = mgr
+            .start_with_root_opts(
+                "sh -c 'echo SESS_OUT; echo SESS_ERR 1>&2; exit 3'",
+                None,
+                None,
+                None,
+                Some(1500),
+            )
+            .unwrap();
+        let id = id_of(&combined);
+        let dl = Instant::now() + Duration::from_secs(3);
+        while !combined.contains("exited 3") && Instant::now() < dl {
+            combined.push('\n');
+            combined.push_str(&mgr.read_opts(&id, Some(500), None, None).unwrap());
+        }
+        assert!(combined.contains("SESS_OUT"), "{combined:?}");
+        assert!(combined.contains("SESS_ERR"), "{combined:?}");
+        assert!(combined.contains("exited 3"), "{combined:?}");
+    }
+
+    #[test]
+    fn interactive_write_and_read_roundtrip() {
+        let mgr = SessionManager::new();
+        let started = mgr.start_with_root_opts("cat", None, None, None, Some(150)).unwrap();
+        let id = id_of(&started);
+        let echoed = mgr
+            .write_opts(&id, "PING_ROUNDTRIP\n", Some(2000), Some("PING_ROUNDTRIP"), Some(2000))
+            .unwrap();
+        assert!(echoed.contains("PING_ROUNDTRIP"), "{echoed:?}");
+        assert!(!echoed.contains("wait_for timed out"), "{echoed:?}");
+        assert!(mgr.kill(&id).unwrap().contains("killed"));
+    }
+
+    #[test]
+    fn wait_for_timeout_reports_still_running_and_kill_reaps_group() {
+        let mgr = SessionManager::new();
+        let started = mgr
+            .start_with_root_opts("sh -c 'sleep 30 & sleep 30'", None, None, Some("NEVER"), Some(100))
+            .unwrap();
+        assert!(started.contains("wait_for timed out"), "{started:?}");
+        assert!(started.contains("session still running"), "{started:?}");
+        let pid: i32 = started
+            .split("pid ")
+            .nth(1)
+            .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|s| s.parse().ok())
+            .expect("pid");
+        assert!(mgr.kill(&id_of(&started)).unwrap().contains("killed"));
+        // Whole process group (including the background `sleep`) must be gone.
+        let dl = Instant::now() + Duration::from_secs(2);
+        while unsafe { libc::kill(-pid, 0) } == 0 && Instant::now() < dl {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_ne!(unsafe { libc::kill(-pid, 0) }, 0, "process group {pid} survived kill");
+    }
+
+    #[test]
+    fn wait_for_port_detects_listener() {
+        let Ok(py) = which::which("python3") else { return };
+        let port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let mgr = SessionManager::new();
+        let out = mgr
+            .start_with_root_opts(
+                &format!("{} -m http.server {port} --bind 127.0.0.1", py.display()),
+                None,
+                None,
+                Some(&format!("port:{port}")),
+                Some(10_000),
+            )
+            .unwrap();
+        assert!(!out.contains("wait_for timed out"), "{out}");
+        assert!(mgr.kill(&id_of(&out)).unwrap().contains("killed"));
     }
 }

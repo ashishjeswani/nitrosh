@@ -302,7 +302,7 @@ mod tests {
         fn new(tag: &str) -> Self {
             let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "fastsh_atomic_fs_{tag}_{}_{seq}",
+                "nitrosh_atomic_fs_{tag}_{}_{seq}",
                 std::process::id()
             ));
             let _ = fs::remove_dir_all(&path);
@@ -486,6 +486,7 @@ mod tests {
         cache.unwatch_root(&canon_dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn write_atomic_rejects_ads_device_and_fast_fails_readonly() {
         let dir = TempTestDir::new("ads_dev_ro");

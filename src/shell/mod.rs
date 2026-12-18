@@ -105,7 +105,7 @@ pub struct ExecStats {
 #[derive(Debug, Clone)]
 pub struct RunOutput {
     pub stdout: String,
-    /// Original raw bytes for binary stdout on CLI `fastsh run` so non-TTY redirects
+    /// Original raw bytes for binary stdout on CLI `nitrosh run` so non-TTY redirects
     /// pass binary streams through without UTF-8 `U+FFFD` corruption.
     pub raw_stdout_bytes: Option<Vec<u8>>,
     pub stderr: String,
@@ -259,11 +259,12 @@ mod tests {
     use crate::encoding::EncodingMode;
     use crate::workspace_cache::{self, CachedFileEntry};
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn preprocess_double_quoted_spaces_and_special_dirs() {
         assert_eq!(
-            preprocess_command(r#"ls "C:\Profiles\Jane Doe\.cargo\bin\fastsh.exe""#),
-            r#"ls "C:/Profiles/Jane Doe/.cargo/bin/fastsh.exe""#
+            preprocess_command(r#"ls "C:\Profiles\Jane Doe\.cargo\bin\nitrosh.exe""#),
+            r#"ls "C:/Profiles/Jane Doe/.cargo/bin/nitrosh.exe""#
         );
         assert_eq!(
             preprocess_command(r#"cat "C:\Program Files (x86)\Foo\$bar\baz.txt""#),
@@ -271,12 +272,14 @@ mod tests {
         );
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[test]
     fn preprocess_preserves_flags_and_quotes() {
         assert_eq!(preprocess_command("cmd /c echo ok"), "cmd /c echo ok");
         assert_eq!(
-            preprocess_command("/f/work/repos/fastsh"),
-            "F:/work/repos/fastsh"
+            preprocess_command("/f/work/repos/nitrosh"),
+            "F:/work/repos/nitrosh"
         );
         assert_eq!(
             preprocess_command(r#"echo "it's F:\a\b""#),
@@ -288,9 +291,10 @@ mod tests {
         );
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn root_fence_allows_inside_and_blocks_escapes() {
-        let base = std::env::temp_dir().join(format!("fastsh_root_unit_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_root_unit_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let root = base.join("repo");
         let sibling = base.join("repo2");
@@ -308,7 +312,7 @@ mod tests {
 
     #[tokio::test]
     async fn root_fence_blocks_mutating_builtins_and_cwd_escape() {
-        let base = std::env::temp_dir().join(format!("fastsh_root_async_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_root_async_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let root = base.join("sandbox");
         let outside = base.join("outside");
@@ -350,7 +354,7 @@ mod tests {
 
     #[tokio::test]
     async fn glue_builtins_sort_uniq_sed_diff_work() {
-        let base = std::env::temp_dir().join(format!("fastsh_glue_test_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_glue_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let cwd_str = base.to_string_lossy().into_owned();
@@ -424,7 +428,7 @@ mod tests {
 
     #[tokio::test]
     async fn piped_rg_counts_gitignore_without_git_and_devnull_work() {
-        let base = std::env::temp_dir().join(format!("fastsh_v2_rg_test_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_v2_rg_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("src")).unwrap();
         fs::create_dir_all(base.join("ignored_dir")).unwrap();
@@ -481,7 +485,7 @@ mod tests {
 
     #[tokio::test]
     async fn new_builtins_cut_tr_xargs_awk_jq_outline_slice_sed_sort_work() {
-        let base = std::env::temp_dir().join(format!("fastsh_v2_bi_test_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_v2_bi_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(
@@ -599,7 +603,7 @@ mod tests {
 
     #[tokio::test]
     async fn awk_supports_c_style_for_and_nested_if_aggregation() {
-        let base = std::env::temp_dir().join(format!("fastsh_v2_awk_for_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_v2_awk_for_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(
@@ -647,7 +651,7 @@ mod tests {
 
     #[tokio::test]
     async fn rg_supports_dash_big_i_no_filename() {
-        let base = std::env::temp_dir().join(format!("fastsh_v2_rgi_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_v2_rgi_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("a.log"), "status=500 ip=1.1.1.1\nstatus=200 ok\n").unwrap();
@@ -697,7 +701,7 @@ mod tests {
         assert_eq!(r_counts.exit_code, 1, "stderr: {}", r_counts.stderr);
         assert_eq!(r_counts.stdout, "Needle\t0\n");
 
-        let base = std::env::temp_dir().join(format!("fastsh_fd_case_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_fd_case_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("sub")).unwrap();
         fs::write(base.join("needle.txt"), "").unwrap();
@@ -728,7 +732,7 @@ mod tests {
 
     #[tokio::test]
     async fn rg_distinguishes_read_errors_from_no_matches() {
-        let base = std::env::temp_dir().join(format!("fastsh_rg_status_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rg_status_{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("match.txt"), "needle\n").unwrap();
         let cwd = base.to_string_lossy();
@@ -765,11 +769,12 @@ mod tests {
         fs::remove_dir(&base).unwrap();
     }
 
+    #[cfg(windows)] // relies on NTFS exclusive share-mode locks
     #[tokio::test]
     async fn rg_reports_unreadable_files_by_name() {
         use std::os::windows::fs::OpenOptionsExt;
 
-        let base = std::env::temp_dir().join(format!("fastsh_rg_locked_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rg_locked_{}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
         let path = base.join("locked.txt");
         fs::write(&path, "needle\n").unwrap();
@@ -839,7 +844,7 @@ mod tests {
 
     #[tokio::test]
     async fn root_fence_blocks_reads_redirects_pwd_uppercase_and_symlinks() {
-        let base = std::env::temp_dir().join(format!("fastsh_root_hardening_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_root_hardening_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let inside = base.join("inside");
         let outside = base.join("outside");
@@ -935,7 +940,7 @@ mod tests {
 
     #[tokio::test]
     async fn comprehensive_builtin_and_dag_regressions() {
-        let base = std::env::temp_dir().join(format!("fastsh_v2_remed_reg_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_v2_remed_reg_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("sub")).unwrap();
         let cwd_str = base.to_string_lossy().into_owned();
@@ -1163,7 +1168,7 @@ mod tests {
             }
         });
 
-        let root_dir = std::env::temp_dir().join(format!("fastsh-fetch-root-{}", std::process::id()));
+        let root_dir = std::env::temp_dir().join(format!("nitrosh-fetch-root-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root_dir);
         fs::create_dir_all(&root_dir).unwrap();
         let root_str = root_dir.to_string_lossy().to_string();
@@ -1256,7 +1261,7 @@ mod tests {
     #[tokio::test]
     async fn fetch_out_dot_under_root_fails_safely_without_tmp_files() {
         let root_dir =
-            std::env::temp_dir().join(format!("fastsh-fetch-dot-root-{}", std::process::id()));
+            std::env::temp_dir().join(format!("nitrosh-fetch-dot-root-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root_dir);
         let sub_dir = root_dir.join("sub");
         fs::create_dir_all(&sub_dir).unwrap();
@@ -1308,9 +1313,10 @@ mod tests {
         let _ = fs::remove_dir_all(&root_dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn rm_empty_dir_preprocess_sort_k_rg_smart_case_and_dag_file_under_root() {
-        let base = std::env::temp_dir().join(format!("fastsh_issue6_suite_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_issue6_suite_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("empty_d")).unwrap();
         fs::create_dir_all(base.join("keep_d")).unwrap();
@@ -1414,7 +1420,7 @@ mod tests {
 
     #[tokio::test]
     async fn search_line_anchors_match_every_line_lf_and_crlf() {
-        let base = std::env::temp_dir().join(format!("fastsh_anchor_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_anchor_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("lf.txt"), "x total\nkeep\n").unwrap();
@@ -1441,6 +1447,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn lowercase_shell_vars_and_unset_work_on_windows() {
         for (cmd, want) in [
@@ -1500,7 +1507,7 @@ mod tests {
 
     #[tokio::test]
     async fn rg_text_flag_searches_binary_files_and_reports_explicit_binary() {
-        let base = std::env::temp_dir().join(format!("fastsh_rg_text_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rg_text_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("bin.dat"), b"header\x00\x01\nneedle_match\x00tail\n").unwrap();
@@ -1568,7 +1575,7 @@ mod tests {
 
     #[tokio::test]
     async fn outline_does_not_poison_workspace_cache_noise_dirs() {
-        let base = std::env::temp_dir().join(format!("fastsh_outline_cache_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_outline_cache_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("src")).unwrap();
         fs::create_dir_all(base.join("node_modules").join("pkg")).unwrap();
@@ -1596,7 +1603,7 @@ mod tests {
 
     #[tokio::test]
     async fn rg_encoding_flag_and_iconv_builtin_handle_cp932_and_gbk() {
-        let base = std::env::temp_dir().join(format!("fastsh_encoding_test_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_encoding_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
 
@@ -1693,7 +1700,7 @@ mod tests {
     #[tokio::test]
     async fn rg_inline_fallback_encoding_env_and_utf16_bom_counts() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_inline_enc_test_{}",
+            "nitrosh_inline_enc_test_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -1717,7 +1724,7 @@ mod tests {
         let cwd_str = base.to_string_lossy().into_owned();
 
         let r_inline = run_command(
-            "FASTSH_FALLBACK_ENCODING=cp932 rg '確定申告' .",
+            "NITROSH_FALLBACK_ENCODING=cp932 rg '確定申告' .",
             Some(&cwd_str),
             None,
         )
@@ -1728,7 +1735,7 @@ mod tests {
         assert!(!r_inline.stdout.contains("big_bin.dat"), "stdout: {}", r_inline.stdout);
 
         let r_utf8 = run_command(
-            "FASTSH_FALLBACK_ENCODING=cp932 rg 'utf8_needle' .",
+            "NITROSH_FALLBACK_ENCODING=cp932 rg 'utf8_needle' .",
             Some(&cwd_str),
             None,
         )
@@ -1749,7 +1756,7 @@ mod tests {
         assert_eq!(r_counts_auto.stdout, "テストUTF16行\t1\n");
 
         let r_counts_fb = run_command(
-            "FASTSH_FALLBACK_ENCODING=utf-16le rg --counts -F -e 'テストUTF16行' .",
+            "NITROSH_FALLBACK_ENCODING=utf-16le rg --counts -F -e 'テストUTF16行' .",
             Some(&cwd_str),
             None,
         )
@@ -1780,9 +1787,10 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[tokio::test]
     async fn root_fence_blocks_sim_cwd_desyncs_export_test_globs_and_cp_junction() {
-        let base = std::env::temp_dir().join(format!("fastsh_root_desync_junc_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_root_desync_junc_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let root = base.join("root");
         let outside = base.join("outside");
@@ -1896,6 +1904,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn dynamic_cmd_routes_through_runner_win() {
         let r = run_command("X=cmd; $X /c echo dyn_win_ok", None, None)
@@ -2112,7 +2121,7 @@ mod tests {
 
     #[tokio::test]
     async fn env_preserves_piped_stdin_and_dispatches_all_builtins_in_process() {
-        let base = std::env::temp_dir().join(format!("fastsh_env_pipe_dispatch_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_env_pipe_dispatch_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("sample.txt"), "alpha\nbeta\n").unwrap();
@@ -2172,7 +2181,7 @@ mod tests {
 
     #[tokio::test]
     async fn cwd_canonicalization_and_rm_mv_unwatch_prevent_drift_and_stale_cache() {
-        let base = std::env::temp_dir().join(format!("fastsh_canon_unwatch_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_canon_unwatch_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("dir_a")).unwrap();
         fs::create_dir_all(base.join("dir_b")).unwrap();
@@ -2214,7 +2223,7 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_o_rejects_raw_dir_suffixes_under_root() {
-        let base = std::env::temp_dir().join(format!("fastsh_fetch_dir_suffix_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_fetch_dir_suffix_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let cwd_str = base.to_string_lossy().into_owned();
@@ -2267,7 +2276,7 @@ mod tests {
 
     #[tokio::test]
     async fn workspace_walk_brace_globs_excludes_ancestor_gitignore_and_symlinks() {
-        let base = std::env::temp_dir().join(format!("fastsh_ww_wave2_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_ww_wave2_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("src")).unwrap();
         fs::create_dir_all(base.join("ignored_sub")).unwrap();
@@ -2345,7 +2354,7 @@ mod tests {
 
     #[tokio::test]
     async fn migrated_posix_flags_preserve_head_tail_rg_color_sed_and_diff() {
-        let base = std::env::temp_dir().join(format!("fastsh_flags_wave2_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_flags_wave2_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("lines.txt"), "1\n2\n3\n4\n5\n6\n").unwrap();
@@ -2387,6 +2396,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn escape_aware_preprocess_handles_trailing_backslash_unc_regex_and_quoted_msys() {
         assert_eq!(
@@ -2448,7 +2458,7 @@ mod tests {
             r#"echo \"/f/not_a_quote\"; ls F:/ok"#
         );
 
-        let base = std::env::temp_dir().join(format!("fastsh_pre_exec_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_pre_exec_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         fs::write(base.join("d.txt"), "alpha\nbeta\ngamma\n").unwrap();
@@ -2519,9 +2529,10 @@ mod tests {
         }
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
-    async fn fastsh_no_builtin_opt_out_and_fetch_websearch_help_work() {
-        let base = std::env::temp_dir().join(format!("fastsh_no_builtin_{}", std::process::id()));
+    async fn nitrosh_no_builtin_opt_out_and_fetch_websearch_help_work() {
+        let base = std::env::temp_dir().join(format!("nitrosh_no_builtin_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let bin_dir = base.join("bin");
         fs::create_dir_all(&bin_dir).unwrap();
@@ -2533,7 +2544,7 @@ mod tests {
         let path_prefix = format!("{};{}", bin_dir.display(), std::env::var("PATH").unwrap_or_default());
 
         let r_awk = run_command(
-            &format!("PATH=\"{path_prefix}\" FASTSH_NO_BUILTIN=awk,jq awk '{{print}}' sample.txt"),
+            &format!("PATH=\"{path_prefix}\" NITROSH_NO_BUILTIN=awk,jq awk '{{print}}' sample.txt"),
             Some(&cwd),
             None,
         )
@@ -2545,7 +2556,7 @@ mod tests {
         assert!(!r_awk.used_builtin);
 
         let r_jq = run_command(
-            &format!("PATH=\"{path_prefix}\" FASTSH_NO_BUILTIN=awk,jq jq . sample.txt"),
+            &format!("PATH=\"{path_prefix}\" NITROSH_NO_BUILTIN=awk,jq jq . sample.txt"),
             Some(&cwd),
             None,
         )
@@ -2558,7 +2569,7 @@ mod tests {
 
         // Non-opted-out builtin (`rg`) still runs in-process
         let r_rg = run_command(
-            &format!("PATH=\"{path_prefix}\" FASTSH_NO_BUILTIN=awk,jq rg hello sample.txt"),
+            &format!("PATH=\"{path_prefix}\" NITROSH_NO_BUILTIN=awk,jq rg hello sample.txt"),
             Some(&cwd),
             None,
         )
@@ -2571,7 +2582,7 @@ mod tests {
 
         // Wildcard opt-out preserves essential shell control flow (`cd`, `echo`, `unset`)
         let r_star = run_command(
-            &format!("export PATH=\"{path_prefix}\"; export FASTSH_NO_BUILTIN=*; sh_check=ok; cd bin && echo $sh_check && cd .. && awk x"),
+            &format!("export PATH=\"{path_prefix}\"; export NITROSH_NO_BUILTIN=*; sh_check=ok; cd bin && echo $sh_check && cd .. && awk x"),
             Some(&cwd),
             None,
         )
@@ -2580,9 +2591,9 @@ mod tests {
         assert_eq!(r_star.exit_code, 0, "stderr: {}", r_star.stderr);
         assert!(r_star.stdout.contains("external_awk_ok"), "{}", r_star.stdout);
 
-        // `unset FASTSH_NO_BUILTIN` restores built-in execution
+        // `unset NITROSH_NO_BUILTIN` restores built-in execution
         let r_unset = run_command(
-            &format!("export PATH=\"{path_prefix}\"; export FASTSH_NO_BUILTIN=awk; unset FASTSH_NO_BUILTIN; awk '{{print \"bi_\" $0}}' sample.txt"),
+            &format!("export PATH=\"{path_prefix}\"; export NITROSH_NO_BUILTIN=awk; unset NITROSH_NO_BUILTIN; awk '{{print \"bi_\" $0}}' sample.txt"),
             Some(&cwd),
             None,
         )
@@ -2592,9 +2603,9 @@ mod tests {
         assert_eq!(r_unset.stdout.trim(), "bi_hello");
         assert!(!r_unset.used_external);
 
-        // `env -i` drops FASTSH_NO_BUILTIN; `env FASTSH_NO_BUILTIN=awk` enables it
+        // `env -i` drops NITROSH_NO_BUILTIN; `env NITROSH_NO_BUILTIN=awk` enables it
         let r_env_opt = run_command(
-            &format!("PATH=\"{path_prefix}\" env FASTSH_NO_BUILTIN=awk awk x"),
+            &format!("PATH=\"{path_prefix}\" env NITROSH_NO_BUILTIN=awk awk x"),
             Some(&cwd),
             None,
         )
@@ -2604,7 +2615,7 @@ mod tests {
         assert_eq!(r_env_opt.stdout.trim(), "external_awk_ok");
 
         let r_env_i = run_command(
-            &format!("FASTSH_NO_BUILTIN=awk env -i PATH=\"{path_prefix}\" awk '{{print \"bi_\" $0}}' sample.txt"),
+            &format!("NITROSH_NO_BUILTIN=awk env -i PATH=\"{path_prefix}\" awk '{{print \"bi_\" $0}}' sample.txt"),
             Some(&cwd),
             None,
         )
@@ -2636,7 +2647,7 @@ mod tests {
 
     #[tokio::test]
     async fn coreutils_p1_sed_diff_sort_uniq_tail_wc_cd_work() {
-        let base = std::env::temp_dir().join(format!("fastsh_coreutils_w3_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_coreutils_w3_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("sub_a")).unwrap();
         fs::create_dir_all(base.join("sub_b")).unwrap();
@@ -2863,6 +2874,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn track1_repairs_sed_i_arith_min_bracket_optout_and_wc_split_utf8() {
         // 1. `sed -i '' /a/d file` must not mangle `/a/d` into `A:/d`
@@ -2887,7 +2899,7 @@ mod tests {
             "sed -i /a/d F:/file.txt"
         );
 
-        let base = std::env::temp_dir().join(format!("fastsh_t1_repairs_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_t1_repairs_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let cwd = base.to_string_lossy().into_owned();
@@ -2950,15 +2962,15 @@ mod tests {
             );
         }
 
-        // 3. `FASTSH_NO_BUILTIN=1` must not disable `[` (or `test` under `--root`)
-        let r_bracket = run_command("FASTSH_NO_BUILTIN=1 [ -d . ] && echo yes", Some(&cwd), None)
+        // 3. `NITROSH_NO_BUILTIN=1` must not disable `[` (or `test` under `--root`)
+        let r_bracket = run_command("NITROSH_NO_BUILTIN=1 [ -d . ] && echo yes", Some(&cwd), None)
             .await
             .unwrap();
         assert_eq!(r_bracket.exit_code, 0, "stderr: {}", r_bracket.stderr);
         assert_eq!(r_bracket.stdout.trim(), "yes");
 
         let r_bracket_root = run_command_with_root(
-            "FASTSH_NO_BUILTIN=1 [ -d . ] && FASTSH_NO_BUILTIN=1 test -d . && echo yes",
+            "NITROSH_NO_BUILTIN=1 [ -d . ] && NITROSH_NO_BUILTIN=1 test -d . && echo yes",
             Some(&cwd),
             None,
             Some(&base),
@@ -3001,7 +3013,7 @@ mod tests {
 
     #[tokio::test]
     async fn fd_lone_existing_dir_positional_lists_directory_and_rg_fast_reject_handles_crlf() {
-        let base = std::env::temp_dir().join(format!("fastsh_fd_rg_p22_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_fd_rg_p22_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let target_dir = base.join("apps").join("src");
         let other_dir = base.join("other_dir_with_src_name");
@@ -3114,7 +3126,7 @@ mod tests {
 
     #[tokio::test]
     async fn unrooted_cd_redirect_invalidates_cached_file_immediately() {
-        let base = std::env::temp_dir().join(format!("fastsh_m8_cd_redir_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_m8_cd_redir_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let sub = base.join("sub");
         fs::create_dir_all(&sub).unwrap();
@@ -3150,9 +3162,11 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[tokio::test]
     async fn external_mutating_command_invalidates_cached_file_for_subsequent_rg() {
-        let base = std::env::temp_dir().join(format!("fastsh_m8_ext_inv_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_m8_ext_inv_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let data = base.join("data.txt");
@@ -3252,9 +3266,10 @@ mod tests {
         assert_eq!(e_lit_flag.stdout, "-z foo\n");
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn rg_no_messages_and_unsupported_flag_fallback_and_safety_fences() {
-        let base = std::env::temp_dir().join(format!("fastsh_rg_fallback_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_rg_fallback_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let bin_dir = base.join("bin");
         fs::create_dir_all(&bin_dir).unwrap();
@@ -3360,7 +3375,7 @@ mod tests {
 
     #[tokio::test]
     async fn param_expansion_and_quoted_whitespace_match_bash_semantics() {
-        let base = std::env::temp_dir().join(format!("fastsh_param_ws_test_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_param_ws_test_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let cwd = base.to_string_lossy().into_owned();
@@ -3514,10 +3529,12 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[tokio::test]
     async fn direct_external_fast_path_dispatch_cancel_timeout_and_not_found() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh_direct_ext_{}",
+            "nitrosh_direct_ext_{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -3533,7 +3550,7 @@ mod tests {
         assert!(!ok.used_builtin);
         assert_eq!(exec::direct_external_hits(), 1);
 
-        let missing = run_command("definitely_nonexistent_fastsh_cmd_xyz", Some(&cwd), None)
+        let missing = run_command("definitely_nonexistent_nitrosh_cmd_xyz", Some(&cwd), None)
             .await
             .unwrap();
         assert_eq!(missing.exit_code, 127);
@@ -3621,7 +3638,7 @@ mod tests {
     async fn inprocess_capture_capped_at_max_pipe_bytes_intermediate_uncapped() {
         use std::io::Write as _;
 
-        let base = std::env::temp_dir().join(format!("fastsh_cap_capture_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_cap_capture_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         let cap = crate::runner_win::MAX_PIPE_CAPTURE_BYTES;
@@ -3652,7 +3669,7 @@ mod tests {
     #[tokio::test]
     async fn grep_dash_i_cache_redirect_coherence_nested_quotes_and_diff_crlf() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh-robustness-test-{}",
+            "nitrosh-robustness-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -3687,7 +3704,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r_pwd.exit_code, 0, "stderr={}", r_pwd.stderr);
-        assert!(r_pwd.stdout.to_ascii_lowercase().contains("fastsh-robustness-test-"));
+        assert!(r_pwd.stdout.to_ascii_lowercase().contains("nitrosh-robustness-test-"));
 
         let r_nested = run_command(
             r#"echo "$(echo "don't")" $((1+1))"#,
@@ -3719,10 +3736,11 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn agent_dx_rg_types_test_sed_arith_and_jq() {
         let base = std::env::temp_dir().join(format!(
-            "fastsh-dx-test-{}",
+            "nitrosh-dx-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&base);
@@ -3917,9 +3935,10 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn rm_and_mv_refuse_dot_dotdot_empty_and_root_and_dot_globs_match_dotfiles() {
-        let base = std::env::temp_dir().join(format!("fastsh-rm-dots-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh-rm-dots-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("a").join("b")).unwrap();
         fs::create_dir_all(base.join("keep")).unwrap();
@@ -4007,6 +4026,8 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / ping -n)
     #[tokio::test]
     async fn background_async_jobs_reap_after_foreground_finishes() {
         let cwd = std::env::temp_dir().to_string_lossy().to_string();
@@ -4258,7 +4279,7 @@ mod tests {
     #[tokio::test]
     async fn mv_cp_dir_target_safety_and_root_guard() {
         let dir = std::env::temp_dir().join(format!(
-            "fastsh_mv_cp_dir_target_{}",
+            "nitrosh_mv_cp_dir_target_{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -4342,10 +4363,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn leading_spaces_padded_cwd_and_win32_dot_space_guards() {
         let dir = std::env::temp_dir().join(format!(
-            "fastsh_leading_space_dot_{}",
+            "nitrosh_leading_space_dot_{}",
             std::process::id()
         ));
         let sub = dir.join("sub");
@@ -4383,6 +4405,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn unicode_namespace_fence_and_display_prefix_parity() {
         let p_plain = std::path::Path::new(r"C:\RÉPO\src\lib.rs");
@@ -4398,7 +4421,7 @@ mod tests {
         assert_eq!(disp_v, "src/lib.rs");
 
         // External tree cold vs warm rg output parity.
-        let dir = std::env::temp_dir().join(format!("fastsh_disp_parity_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_disp_parity_{}", std::process::id()));
         let cwd_dir = dir.join("work");
         let ext_dir = dir.join("ext_tree");
         let _ = std::fs::remove_dir_all(&dir);
@@ -4418,6 +4441,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn batch_fail_fast_after_any_and_case_insensitive_file_dep() {
         let batch = run_batch_with_opts(
@@ -4485,9 +4509,10 @@ mod tests {
         assert!(r3.stdout.contains("cleanup_ran"));
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn wave2_msys_param_expansion_heredoc_braces_sed_awk_xargs_which() {
-        let dir = std::env::temp_dir().join(format!("fastsh_wave2_shell_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_wave2_shell_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cwd_s = dir.to_string_lossy().to_string();
@@ -4569,7 +4594,7 @@ mod tests {
         let gbk_orig: Vec<u8> = vec![0xC4, 0xE3, 0xBA, 0xC3, b' ', b'f', b'o', b'o', b'\n'];
         fs::write(&gbk_file, &gbk_orig).unwrap();
         let r_sed_gbk = run_command(
-            r#"FASTSH_FALLBACK_ENCODING=gbk sed -i.bak "s/foo/bar/" gbk.txt"#,
+            r#"NITROSH_FALLBACK_ENCODING=gbk sed -i.bak "s/foo/bar/" gbk.txt"#,
             Some(&cwd_s),
             Some(5_000),
         )
@@ -4661,7 +4686,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r_which.exit_code, 0);
-        assert!(r_which.stdout.contains("rg: fastsh built-in"));
+        assert!(r_which.stdout.contains("rg: nitrosh built-in"));
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -4693,7 +4718,7 @@ mod tests {
             ("printf '%s' $(printf '%s' 'a'\\''b')", "a'b"),
             ("printf '%s' \"$(printf '%s' 'a'\\''b')\"", "a'b"),
             // Inside parameter expansion fallback
-            ("printf '%s' ${FASTSH_UNSET_79:-'a'\\''b'}", "a'b"),
+            ("printf '%s' ${NITROSH_UNSET_79:-'a'\\''b'}", "a'b"),
             // Inside sed single-quoted script
             ("printf \"it's\\n\" | sed 's/'\\''/_/g'", "it_s\n"),
             // Backslash-tab outside quotes
@@ -4735,7 +4760,7 @@ mod tests {
                 "drop\\(close\\)",
             ),
             (
-                r#"printf '%s' "${FASTSH_UNSET_95:-a\(b\)c\~d}""#,
+                r#"printf '%s' "${NITROSH_UNSET_95:-a\(b\)c\~d}""#,
                 "a\\(b\\)c\\~d",
             ),
             // Unquoted `\(`, `\)`, `\~` still strip their backslash per POSIX
@@ -4771,7 +4796,7 @@ mod tests {
         }
 
         // Real-world `rg` repro (both direct built-in fast path and piped LocalSet path)
-        let dir = std::env::temp_dir().join(format!("fastsh_issue95_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_issue95_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cwd_s = dir.to_string_lossy().to_string();
@@ -4812,18 +4837,18 @@ mod tests {
 
     #[tokio::test]
     async fn sed_inplace_refuses_lossy_non_utf8_and_preserves_valid_encodings_issue82() {
-        let dir = std::env::temp_dir().join(format!("fastsh_sed_enc82_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_sed_enc82_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let cwd = dir.to_string_lossy().to_string();
 
         // 1. Non-UTF-8 Latin-1/CP1252 bytes (`caf\xe9\n`) under default env (when non-CP1252
-        //    or forced `FASTSH_FALLBACK_ENCODING=none`) MUST refuse without corrupting disk or leaving `.bak`.
+        //    or forced `NITROSH_FALLBACK_ENCODING=none`) MUST refuse without corrupting disk or leaving `.bak`.
         let latin1_bytes = b"foo caf\xe9\n";
         let f_latin1 = dir.join("latin1.txt");
         fs::write(&f_latin1, latin1_bytes).unwrap();
         let mut none_env = std::collections::HashMap::new();
-        none_env.insert(std::ffi::OsString::from("FASTSH_FALLBACK_ENCODING"), std::ffi::OsString::from("none"));
+        none_env.insert(std::ffi::OsString::from("NITROSH_FALLBACK_ENCODING"), std::ffi::OsString::from("none"));
         let r_refuse = exec::run_command_with_root_env_and_files_cancel(
             "sed -i.bak 's/foo/bar/' latin1.txt",
             Some(&cwd),
@@ -4837,7 +4862,7 @@ mod tests {
         .unwrap();
         assert_eq!(r_refuse.exit_code, 2, "stderr={}", r_refuse.stderr);
         assert!(
-            r_refuse.stderr.contains("FASTSH_FALLBACK_ENCODING"),
+            r_refuse.stderr.contains("NITROSH_FALLBACK_ENCODING"),
             "stderr={}",
             r_refuse.stderr
         );
@@ -4847,7 +4872,7 @@ mod tests {
         // 2. Explicit matching codepage (`windows-1252`) edits cleanly and preserves original bytes.
         let mut cp1252_env = std::collections::HashMap::new();
         cp1252_env.insert(
-            std::ffi::OsString::from("FASTSH_FALLBACK_ENCODING"),
+            std::ffi::OsString::from("NITROSH_FALLBACK_ENCODING"),
             std::ffi::OsString::from("windows-1252"),
         );
         let r_ok = exec::run_command_with_root_env_and_files_cancel(
@@ -4885,7 +4910,7 @@ mod tests {
         let f_bad = dir.join("bad_sjis.txt");
         fs::write(&f_bad, bad_sjis).unwrap();
         let mut sjis_env = std::collections::HashMap::new();
-        sjis_env.insert(std::ffi::OsString::from("FASTSH_FALLBACK_ENCODING"), std::ffi::OsString::from("cp932"));
+        sjis_env.insert(std::ffi::OsString::from("NITROSH_FALLBACK_ENCODING"), std::ffi::OsString::from("cp932"));
         let r_wrong = exec::run_command_with_root_env_and_files_cancel(
             "sed -i 's/hello/hi/' bad_sjis.txt",
             Some(&cwd),
@@ -4942,7 +4967,7 @@ mod tests {
             ("x=$(false)$(true); echo $?", "0"),
             ("x=$(true)$(false); echo $?", "1"),
             ("export x=$(false); echo $?", "0"),
-            ("x=${FASTSH_UNSET_83:-$(false)}; echo $?", "1"),
+            ("x=${NITROSH_UNSET_83:-$(false)}; echo $?", "1"),
             // Arithmetic expansion is not a user command substitution and must not clobber `$(false)`.
             ("x=$(false)$((1+1)); echo \"$x $?\"", "2 1"),
             // Nested scopes stay isolated.
@@ -4977,7 +5002,7 @@ mod tests {
         }
 
         let mut extra_env = std::collections::HashMap::new();
-        extra_env.insert(std::ffi::OsString::from("FASTSH_BIG_86"), std::ffi::OsString::from("x".repeat(65_536)));
+        extra_env.insert(std::ffi::OsString::from("NITROSH_BIG_86"), std::ffi::OsString::from("x".repeat(65_536)));
         let r_printenv = exec::run_command_with_root_env_and_files_cancel(
             "printenv | wc -c",
             None,
@@ -4993,7 +5018,7 @@ mod tests {
         assert!(r_printenv.stdout.trim().parse::<usize>().unwrap() >= 65_536);
 
         let r_param = exec::run_command_with_root_env_and_files_cancel(
-            "printf '%s' \"${FASTSH_BIG_86:-fallback}\" | wc -c",
+            "printf '%s' \"${NITROSH_BIG_86:-fallback}\" | wc -c",
             None,
             Some(3_000),
             None,
@@ -5006,7 +5031,7 @@ mod tests {
         assert_eq!(r_param.exit_code, 0);
         assert_eq!(r_param.stdout.trim(), "65536");
 
-        let dir = std::env::temp_dir().join(format!("fastsh_issue86_pipe_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_issue86_pipe_{}", std::process::id()));
         let sub = dir.join("sub");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&sub).unwrap();
@@ -5042,7 +5067,7 @@ mod tests {
         // Outer watchdog breaks a wedged LocalSet on both timeout and cancel.
         let gate_to = exec::install_test_localset_block_gate();
         let t_to = Instant::now();
-        let r_to = run_command("__fastsh_block_localset; echo after", None, Some(400))
+        let r_to = run_command("__nitrosh_block_localset; echo after", None, Some(400))
             .await
             .unwrap();
         exec::release_test_localset_block_gate(&gate_to);
@@ -5059,7 +5084,7 @@ mod tests {
             cancel_trigger.cancel();
         });
         let r_cancel = run_command_with_root_cancel(
-            "__fastsh_block_localset; echo after",
+            "__nitrosh_block_localset; echo after",
             None,
             None,
             None,
@@ -5078,7 +5103,7 @@ mod tests {
 
     #[tokio::test]
     async fn multiple_redirects_unified_table_security_and_state_pr84() {
-        let dir = std::env::temp_dir().join(format!("fastsh_mr84_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_mr84_{}", std::process::id()));
         let sub = dir.join("sub");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&sub).unwrap();
@@ -5201,9 +5226,10 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn fd_max_results_and_actionable_hints_pr81() {
-        let dir = std::env::temp_dir().join(format!("fastsh_fd_max_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_fd_max_{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         for name in ["a.txt", "b.txt", "c.txt", "d.txt"] {
@@ -5256,7 +5282,7 @@ mod tests {
             assert!(ps.stderr.contains("command not found") && ps.stderr.contains("PowerShell cmdlet"), "{}", ps.stderr);
         }
 
-        for plain in ["fastsh-nonexistent-tool-xyz", "test-runner"] {
+        for plain in ["nitrosh-nonexistent-tool-xyz", "test-runner"] {
             let res = run_command(plain, None, Some(5_000)).await.unwrap();
             assert_eq!(res.exit_code, 127);
             assert!(res.stderr.contains("command not found") && !res.stderr.contains("PowerShell cmdlet"), "{}", res.stderr);
@@ -5265,6 +5291,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn preprocess_preserves_regex_and_script_patterns_while_rewriting_paths() {
         // Pattern / script / program positions must keep drive-like and UNC-like tokens verbatim,
@@ -5411,6 +5438,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[test]
     fn unquoted_substitution_resumes_the_outer_word_and_path_policy() {
         for word in [
@@ -5467,9 +5495,10 @@ mod tests {
         }
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn v150_security_heredoc_dev_null_gnu_and_jq_regressions() {
-        let base = std::env::temp_dir().join(format!("fastsh_v150_integ_{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("nitrosh_v150_integ_{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let root = base.join("root");
         let outside = base.join("outside");
@@ -5477,7 +5506,7 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("secret.txt"), "TOP_SECRET_150\n").unwrap();
         fs::write(root.join("sample.txt"), "alpha\nbeta\n").unwrap();
-        fs::write(root.join("data.json"), "{\"id\":7,\"name\":\"fastsh\"}\n").unwrap();
+        fs::write(root.join("data.json"), "{\"id\":7,\"name\":\"nitrosh\"}\n").unwrap();
         let root_s = root.to_string_lossy().to_string();
         let out_fwd = outside.to_string_lossy().replace('\\', "/");
 
@@ -5592,7 +5621,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(r_jq_ok.exit_code, 0, "stderr={}", r_jq_ok.stderr);
-        assert_eq!(r_jq_ok.stdout.trim(), "v1:7:fastsh");
+        assert_eq!(r_jq_ok.stdout.trim(), "v1:7:nitrosh");
 
         // Direct unpiped unsupported jq filter with mock external jq.cmd on PATH falls back cleanly
         let mock_bin = base.join("mock_jq_bin");
@@ -5624,7 +5653,7 @@ mod tests {
         fs::write(&latin_path, raw_latin).unwrap();
         let mut unset_env = std::collections::HashMap::new();
         unset_env.insert(
-            std::ffi::OsString::from("FASTSH_FALLBACK_ENCODING"),
+            std::ffi::OsString::from("NITROSH_FALLBACK_ENCODING"),
             std::ffi::OsString::from(""),
         );
         let r_uniq = exec::run_command_with_root_env_and_files_cancel_opts(

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "nitrosh": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/launch.sh"],
+      "env": { "NITROSH_PLUGIN_DATA": "${CLAUDE_PLUGIN_DATA}" }
+    }
+  }
+}

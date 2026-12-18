@@ -3003,7 +3003,7 @@ mod tests {
     use crate::shell::run_command;
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("fastsh_search_{tag}_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nitrosh_search_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -3100,6 +3100,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)] // Windows-specific fixture (cmd.exe / NTFS / drive paths / NUL)
     #[tokio::test]
     async fn grep_and_rg_treat_dev_null_as_empty_file() {
         let dir = temp_dir("dev_null");
