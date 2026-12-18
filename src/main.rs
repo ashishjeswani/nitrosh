@@ -99,6 +99,9 @@ enum Commands {
         /// Platform label shown in reports (default: "<OS> (<arch>)")
         #[arg(long)]
         label: Option<String>,
+        /// Baseline = your login shell (`$SHELL -l -c`), like Codex CLI and other agents run commands
+        #[arg(long)]
+        login: bool,
         /// Merge saved JSON reports into one Markdown section instead of benchmarking
         #[arg(long, value_name = "JSON", num_args = 1..)]
         render: Vec<std::path::PathBuf>,
@@ -1095,10 +1098,11 @@ async fn async_main(cli: Cli) -> anyhow::Result<()> {
             shell,
             out_dir,
             label,
+            login,
             render,
         } => {
             let res = if render.is_empty() {
-                bench::run(&bench::BenchOptions { runs, json, shell, out_dir, label })
+                bench::run(&bench::BenchOptions { runs, json, shell, out_dir, label, login })
             } else {
                 bench::render(&render)
             };

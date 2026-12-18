@@ -21,7 +21,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test
         shell: bash
-        run: cargo test --locked
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee test.log
+      - name: Annotate failures
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "^error(\[|:)" test.log | head -n 5 | while IFS= read -r l; do echo "::error title=build ${{ matrix.os }}::$l"; done || true
+          grep -A2 "panicked at" test.log | grep -vE "^--$|RUST_BACKTRACE" | paste - - | head -n 9 | while IFS= read -r l; do echo "::error title=test ${{ matrix.os }}::$l"; done || true
       - name: Installer scripts parse
         if: runner.os != 'Windows'
         run: |

@@ -136,6 +136,8 @@ pub struct BenchReport {
     pub arch: String,
     pub cpus: usize,
     pub shell: String,
+    #[serde(default)]
+    pub login: bool,
     pub runs: usize,
     pub server_start_ms: f64,
     pub workloads: Vec<WorkloadResult>,
@@ -152,6 +154,8 @@ pub struct BenchOptions {
     pub shell: Option<String>,
     pub out_dir: Option<PathBuf>,
     pub label: Option<String>,
+    /// Baseline is the user's login shell (`$SHELL -l -c`), as agents like Codex CLI run it.
+    pub login: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +223,12 @@ fn build_fixture(dir: &Path) -> std::io::Result<()> {
 // Baseline shell
 // ---------------------------------------------------------------------------
 
-fn resolve_shell(explicit: Option<&str>) -> Result<PathBuf, String> {
+fn resolve_shell(explicit: Option<&str>, login: bool) -> Result<PathBuf, String> {
+    if login && explicit.is_none() && !cfg!(windows) {
+        if let Some(sh) = std::env::var_os("SHELL").filter(|s| !s.is_empty()) {
+            return Ok(PathBuf::from(sh));
+        }
+    }
     if let Some(s) = explicit.map(str::to_string).or_else(|| std::env::var("NITROSH_BENCH_SHELL").ok()) {
         let p = PathBuf::from(&s);
         return if p.is_file() { Ok(p) } else { which::which(&s).map_err(|_| format!("shell not found: {s}")) };
@@ -245,8 +254,12 @@ fn resolve_shell(explicit: Option<&str>) -> Result<PathBuf, String> {
     }
 }
 
-fn baseline_run(shell: &Path, cwd: &Path, cmd: &str) -> Result<String, String> {
-    let out = Command::new(shell)
+fn baseline_run(shell: &Path, login: bool, cwd: &Path, cmd: &str) -> Result<String, String> {
+    let mut c = Command::new(shell);
+    if login {
+        c.arg("-l");
+    }
+    let out = c
         .arg("-c")
         .arg(cmd)
         .current_dir(cwd)
@@ -385,7 +398,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 // ---------------------------------------------------------------------------
 
 pub fn run(opts: &BenchOptions) -> Result<String, String> {
-    let shell = resolve_shell(opts.shell.as_deref())?;
+    let shell = resolve_shell(opts.shell.as_deref(), opts.login)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let fixture = std::env::temp_dir().join(format!("nitrosh-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&fixture);
@@ -410,7 +423,7 @@ pub fn run(opts: &BenchOptions) -> Result<String, String> {
             let t = Instant::now();
             let mut outs = Vec::with_capacity(w.cmds.len());
             for c in &w.cmds {
-                outs.push(baseline_run(&shell, &cwd, c)?);
+                outs.push(baseline_run(&shell, opts.login, &cwd, c)?);
             }
             before_t.push(t.elapsed().as_secs_f64() * 1000.0);
             before_out = outs;
@@ -481,6 +494,7 @@ pub fn run(opts: &BenchOptions) -> Result<String, String> {
         arch: std::env::consts::ARCH.into(),
         cpus: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         shell: shell.display().to_string(),
+        login: opts.login,
         runs,
         server_start_ms,
         workloads: results,
@@ -536,8 +550,12 @@ fn render_single(r: &BenchReport) -> String {
     let mut s = String::new();
     s.push_str(&format!("### {} — {} faster overall\n\n", platform_name(r), fmt_x(r.speedup)));
     s.push_str(&format!(
-        "Before: a fresh `sh -c` per command (`{}`), output captured — how agent shell tools run commands. After: the same command text sent to `nitrosh mcp` over JSON-RPC. Median of {} runs · {} CPUs · nitrosh {}.\n\n",
-        r.shell, r.runs, r.cpus, r.nitrosh
+        "Before: a fresh `{} {}` per command, output captured — how agent shell tools run commands. After: the same command text sent to `nitrosh mcp` over JSON-RPC. Median of {} runs · {} CPUs · nitrosh {}.\n\n",
+        r.shell,
+        if r.login { "-l -c" } else { "-c" },
+        r.runs,
+        r.cpus,
+        r.nitrosh
     ));
     s.push_str("| Workload | Before | After | Speedup | Same output |\n|---|---:|---:|---:|:---:|\n");
     for w in &r.workloads {

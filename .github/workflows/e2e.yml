@@ -39,6 +39,12 @@ jobs:
           E2E_LABEL: ${{ matrix.label }}
           E2E_RUNS: "5"
         run: sh tests/e2e.sh | tee e2e.log
+      - name: Annotate results
+        if: always()
+        shell: bash
+        run: |
+          grep -E "FAIL|^e2e " e2e.log 2>/dev/null | head -n 9 | while IFS= read -r l; do echo "::error title=e2e ${{ matrix.label }}::$l"; done || true
+          grep -hE "^\| " e2e-results/*.md 2>/dev/null | grep -v "^|---" | head -n 9 | while IFS= read -r l; do echo "::notice title=bench ${{ matrix.label }}::$l"; done || true
       - name: Job summary
         if: always()
         shell: bash
